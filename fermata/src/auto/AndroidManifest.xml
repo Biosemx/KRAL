@@ -22,13 +22,15 @@
         android:required="true" />
 
     <queries>
+        <package android:name="com.otokokpit.bridge" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
         </intent>
     </queries>
 
-
-    <application android:icon="@drawable/launcher">
+    <application
+        android:icon="@drawable/launcher"
+        android:usesCleartextTraffic="true">
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
@@ -53,7 +55,6 @@
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION" />
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
             </intent-filter>
@@ -67,7 +68,6 @@
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION" />
                 <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
             </intent-filter>
@@ -130,7 +130,6 @@
                 android:resource="@xml/filepaths" />
         </provider>
 
-        <!-- Auto start MediaService when connected to bluetooth (AA?) -->
         <receiver
             android:name="me.aap.fermata.auto.MediaServiceStarter"
             android:exported="false">
