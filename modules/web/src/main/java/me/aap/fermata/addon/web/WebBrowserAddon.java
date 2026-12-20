@@ -36,9 +36,10 @@ import me.aap.utils.ui.fragment.ActivityFragment;
 @Keep
 @SuppressWarnings("unused")
 public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceStore {
+	private static final String KRAL_URL = "http://127.0.0.1:8765";
 	@NonNull
 	private static final AddonInfo info = FermataAddon.findAddonInfo(WebBrowserAddon.class.getName());
-	private static final Pref<Supplier<String>> LAST_URL = Pref.s("LAST_URL", "http://google.com");
+	private static final Pref<Supplier<String>> LAST_URL = Pref.s("LAST_URL", KRAL_URL);
 	public static final int DARK_MODE_DISABLED = 0;
 	public static final int DARK_MODE_ENABLED = 1;
 	public static final int DARK_MODE_AUTO = 2;
@@ -52,13 +53,24 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 					"AppleWebKit/{WEBKIT_VERSION} (KHTML, like Gecko) " +
 					"Chrome/{CHROME_VERSION} Safari/{WEBKIT_VERSION}");
 	private static final Pref<BooleanSupplier> DESKTOP_VERSION = Pref.b("DESKTOP_VERSION", false);
-	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", false);
+	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", true);
 	private static final Pref<Supplier<String[]>> BOOKMARKS = Pref.sa("BOOKMARKS");
 	private final SharedPreferences prefs;
 	private boolean ignorePrefChange;
 
 	public WebBrowserAddon() {
 		prefs = App.get().getSharedPreferences("web", Context.MODE_PRIVATE);
+		try {
+			App.get().getHandler().post(() -> {
+				try {
+					getPreferenceStore().applyBooleanPref(WEB_OPEN_ON_START, true);
+					MainActivityPrefs ap = MainActivityPrefs.get();
+					ap.setShowAddonOnStartPref(info.className);
+				} catch (Throwable ignored) {
+				}
+			});
+		} catch (Throwable ignored) {
+		}
 	}
 
 	@IdRes
@@ -145,6 +157,7 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 		}
 		ignorePrefChange = false;
 	}
+
 	public SharedPreferenceStore getPreferenceStore() {
 		return this;
 	}
@@ -258,10 +271,10 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 	}
 
 	String getLastUrl() {
-		return getPreferenceStore().getStringPref(LAST_URL);
+		return KRAL_URL;
 	}
 
 	void setLastUrl(String url) {
-		getPreferenceStore().applyStringPref(LAST_URL, url);
+		getPreferenceStore().applyStringPref(LAST_URL, KRAL_URL);
 	}
 }
