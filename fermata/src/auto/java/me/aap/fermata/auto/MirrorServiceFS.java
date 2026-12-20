@@ -4,11 +4,37 @@ import static android.os.SystemClock.uptimeMillis;
 import static android.view.MotionEvent.ACTION_DOWN;
 import static android.view.MotionEvent.ACTION_MOVE;
 import static android.view.MotionEvent.ACTION_UP;
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static androidx.core.graphics.drawable.IconCompat.createWithResource;
 
+import android.annotation.SuppressLint;
+import android.app.Presentation;
+import android.content.Context;
 import android.content.Intent;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Display;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.car.app.AppManager;
 import androidx.car.app.CarAppService;
 import androidx.car.app.CarContext;
@@ -24,27 +50,124 @@ import androidx.car.app.model.Template;
 import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.car.app.validation.HostValidator;
 
-import me.aap.fermata.FermataApplication;
 import me.aap.fermata.R;
-import me.aap.utils.concurrent.HandlerExecutor;
-import me.aap.utils.function.Cancellable;
 import me.aap.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	private MirrorDisplay md;
-	static SurfaceContainer sc;
+	private static final String KRAL_URL = "http://127.0.0.1:8765";
+	private final Handler mainHandler = new Handler(Looper.getMainLooper());
+	private VirtualDisplay virtualDisplay;
+	private KralPresentation presentation;
+	private int surfaceWidth;
+	private int surfaceHeight;
+	private int surfaceDpi;
+	private int retryCount;
 
 	@Override
 	public void onCreate() {
 		super.onCreate();
-		md = MirrorDisplay.get();
+		wakeKralBridge();
 	}
 
 	@Override
 	public void onDestroy() {
-		md.release();
-		md = null;
+		releaseAll();
 		super.onDestroy();
+	}
+
+	private void wakeKralBridge() {
+		try {
+			Intent i = new Intent();
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+				startForegroundService(i);
+			} else {
+				startService(i);
+			}
+		} catch (Throwable ignored) {
+		}
+	}
+
+	private void attachSurface(@NonNull CarContext carCtx, @NonNull SurfaceContainer sc) {
+		Surface surface = sc.getSurface();
+		if ((surface == null) || !surface.isValid()) return;
+		int w = sc.getWidth();
+		int h = sc.getHeight();
+		int dpi = (sc.getDpi() > 0) ? sc.getDpi() : 160;
+		if ((w <= 0) || (h <= 0)) return;
+
+		mainHandler.post(() -> {
+			try {
+				if (virtualDisplay == null) {
+					DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+					if (dm == null) return;
+					virtualDisplay = dm.createVirtualDisplay(
+							"KRAL_NAV_DISPLAY",
+							w, h, dpi,
+							surface,
+							DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY |
+									DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+					);
+					surfaceWidth = w;
+					surfaceHeight = h;
+					surfaceDpi = dpi;
+					presentation = new KralPresentation(carCtx, virtualDisplay.getDisplay());
+					presentation.show();
+				} else {
+					if ((w != surfaceWidth) || (h != surfaceHeight) || (dpi != surfaceDpi)) {
+						virtualDisplay.resize(w, h, dpi);
+						surfaceWidth = w;
+						surfaceHeight = h;
+						surfaceDpi = dpi;
+					}
+					virtualDisplay.setSurface(surface);
+					if (presentation != null) {
+						if (!presentation.isShowing()) presentation.show();
+						presentation.resumeWeb();
+					}
+				}
+			} catch (Throwable err) {
+				Log.e(err, "KRAL Nav surface attach failed");
+				releaseAllSync();
+			}
+		});
+	}
+
+	private void detachSurface() {
+		mainHandler.post(() -> {
+			try {
+				if (virtualDisplay != null) virtualDisplay.setSurface(null);
+			} catch (Throwable ignored) {
+			}
+		});
+	}
+
+	private void releaseAll() {
+		if (Looper.myLooper() == Looper.getMainLooper()) {
+			releaseAllSync();
+		} else {
+			mainHandler.post(this::releaseAllSync);
+		}
+	}
+
+	private void releaseAllSync() {
+		mainHandler.removeCallbacksAndMessages(null);
+		try {
+			if (presentation != null) {
+				presentation.destroyWeb();
+				presentation.dismiss();
+			}
+		} catch (Throwable ignored) {
+		}
+		presentation = null;
+		try {
+			if (virtualDisplay != null) virtualDisplay.release();
+		} catch (Throwable ignored) {
+		}
+		virtualDisplay = null;
+		surfaceWidth = 0;
+		surfaceHeight = 0;
+		surfaceDpi = 0;
 	}
 
 	@NonNull
@@ -54,12 +177,13 @@ public class MirrorServiceFS extends CarAppService {
 			@NonNull
 			@Override
 			public Screen onCreateScreen(@NonNull Intent intent) {
-				return new MirrorScreen(getCarContext());
+				return new KralNavScreen(getCarContext());
 			}
 
 			@Override
 			public void onNewIntent(@NonNull Intent intent) {
 				super.onNewIntent(intent);
+				wakeKralBridge();
 			}
 		};
 	}
@@ -70,101 +194,352 @@ public class MirrorServiceFS extends CarAppService {
 		return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR;
 	}
 
-	private final class MirrorScreen extends Screen implements SurfaceCallback {
-		private final HandlerExecutor handler = FermataApplication.get().getHandler();
+	private final class KralNavScreen extends Screen implements SurfaceCallback {
 		private float scrollStartX;
 		private float scrollStartY;
 		private float scrollX;
 		private float scrollY;
 		private long scrollDownTime;
 		private long scrollMoveTime;
-		private Cancellable scrollUp;
+		private boolean scrolling;
+		private final Runnable scrollUpTask = new Runnable() {
+			@Override
+			public void run() {
+				if (!scrolling) return;
+				long time = uptimeMillis();
+				long end = scrollMoveTime + 350L;
+				if (end > time) {
+					mainHandler.postDelayed(this, end - time);
+				} else {
+					scrolling = false;
+					dispatchTouch(scrollDownTime, time, ACTION_UP, scrollX, scrollY);
+				}
+			}
+		};
 
-		MirrorScreen(@NonNull CarContext ctx) {
+		KralNavScreen(@NonNull CarContext ctx) {
 			super(ctx);
 			ctx.getCarService(AppManager.class).setSurfaceCallback(this);
-			Log.i("MirrorScreen created. API level: ", ctx.getCarAppApiLevel());
+			Log.i("KralNavScreen created. API level: ", ctx.getCarAppApiLevel());
 		}
 
 		@Override
 		public void onSurfaceAvailable(@NonNull SurfaceContainer sc) {
 			if (sc.getSurface() == null) return;
-			MirrorServiceFS.sc = sc;
-			md.setSurface(sc);
 			scrollStartX = sc.getWidth() / 2f;
 			scrollStartY = sc.getHeight() / 2f;
+			attachSurface(getCarContext(), sc);
 		}
 
 		@Override
 		public void onSurfaceDestroyed(@NonNull SurfaceContainer sc) {
-			md.releaseSurface(MirrorServiceFS.sc);
-			MirrorServiceFS.sc = null;
+			scrolling = false;
+			mainHandler.removeCallbacks(scrollUpTask);
+			detachSurface();
 		}
 
 		@Override
 		public void onClick(float x, float y) {
-			if (scrollUp != null) {
-				scrollUp.cancel();
-				scrollUp = null;
-			}
-			md().tap(x, y);
+			scrolling = false;
+			mainHandler.removeCallbacks(scrollUpTask);
+			scrollStartX = x;
+			scrollStartY = y;
+			long down = uptimeMillis();
+			dispatchTouch(down, down, ACTION_DOWN, x, y);
+			mainHandler.postDelayed(() -> dispatchTouch(down, uptimeMillis(), ACTION_UP, x, y), 60L);
 		}
 
 		@Override
 		public void onScroll(float distanceX, float distanceY) {
-			var md = md();
-			var time = uptimeMillis();
+			long time = uptimeMillis();
 			scrollMoveTime = time;
-			if (scrollUp == null) {
+			if (!scrolling) {
+				scrolling = true;
 				scrollX = scrollStartX;
 				scrollY = scrollStartY;
-				if (!md.motionEvent(time, time, ACTION_DOWN, scrollX, scrollY)) return;
 				scrollDownTime = time;
-				scheduleScrollUp(500);
+				dispatchTouch(time, time, ACTION_DOWN, scrollX, scrollY);
 			}
-			scrollX -= distanceX;
-			scrollY -= distanceY;
-			md.motionEvent(scrollDownTime, time, ACTION_MOVE, scrollX, scrollY);
-		}
-
-		private void scheduleScrollUp(long delay) {
-			scrollUp = handler.schedule(() -> {
-				if (scrollUp == null) return;
-				var time = uptimeMillis();
-				var end = scrollMoveTime + delay;
-				if (end > time) {
-					scheduleScrollUp(end - time);
-				} else {
-					scrollUp = null;
-					md().motionEvent(scrollDownTime, time, ACTION_UP, scrollX, scrollY);
-				}
-			}, delay);
+			scrollX = clamp(scrollX - distanceX, 0f, Math.max(1f, surfaceWidth));
+			scrollY = clamp(scrollY - distanceY, 0f, Math.max(1f, surfaceHeight));
+			dispatchTouch(scrollDownTime, time, ACTION_MOVE, scrollX, scrollY);
+			mainHandler.removeCallbacks(scrollUpTask);
+			mainHandler.postDelayed(scrollUpTask, 350L);
 		}
 
 		@Override
 		public void onScale(float focusX, float focusY, float scaleFactor) {
 			scrollStartX = focusX;
 			scrollStartY = focusY;
-			md().scale(focusX, focusY, scaleFactor > 1f);
+		}
+
+		private float clamp(float val, float min, float max) {
+			return Math.max(min, Math.min(max, val));
+		}
+
+		private void dispatchTouch(long downTime, long eventTime, int action, float x, float y) {
+			mainHandler.post(() -> {
+				if (presentation == null) return;
+				View target = presentation.getTouchTarget();
+				if (target == null) return;
+				try {
+					MotionEvent ev = MotionEvent.obtain(downTime, eventTime, action, x, y, 0);
+					target.dispatchTouchEvent(ev);
+					ev.recycle();
+				} catch (Throwable ignored) {
+				}
+			});
 		}
 
 		@NonNull
 		@Override
 		public Template onGetTemplate() {
-			var homeButton = new Action.Builder().setIcon(
-							new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.home)).build())
-					.setOnClickListener(MirrorActivity::onHomeButtonClick).build();
-			var backButton = new Action.Builder().setIcon(
-							new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.back)).build())
-					.setOnClickListener(MirrorActivity::onBackButtonClick).build();
-			return new NavigationTemplate.Builder().setActionStrip(
-							new ActionStrip.Builder().addAction(homeButton).addAction(backButton).build())
-					.setMapActionStrip(new ActionStrip.Builder().addAction(Action.PAN).build()).build();
+			Action homeButton = new Action.Builder()
+					.setIcon(new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.home)).build())
+					.setOnClickListener(() -> mainHandler.post(() -> {
+						wakeKralBridge();
+						if (presentation != null) presentation.goHome();
+					}))
+					.build();
+
+			Action backButton = new Action.Builder()
+					.setIcon(new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.back)).build())
+					.setOnClickListener(() -> mainHandler.post(() -> {
+						if (presentation != null) presentation.goBack();
+					}))
+					.build();
+
+			return new NavigationTemplate.Builder()
+					.setActionStrip(new ActionStrip.Builder()
+							.addAction(homeButton)
+							.addAction(backButton)
+							.build())
+					.setMapActionStrip(new ActionStrip.Builder()
+							.addAction(Action.PAN)
+							.build())
+					.build();
+		}
+	}
+
+	private final class KralPresentation extends Presentation {
+		private FrameLayout root;
+		private FrameLayout fullScreenContainer;
+		private WebView webView;
+		private View customView;
+		private WebChromeClient.CustomViewCallback customViewCallback;
+
+		KralPresentation(Context outerContext, Display display) {
+			super(outerContext, display);
 		}
 
-		private MirrorDisplay md() {
-			if (sc != null) md.setSurface(sc);
-			return md;
+		@SuppressLint("SetJavaScriptEnabled")
+		@SuppressWarnings("deprecation")
+		@Override
+		protected void onCreate(Bundle savedInstanceState) {
+			super.onCreate(savedInstanceState);
+			Window w = getWindow();
+			if (w != null) {
+				w.setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+						WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+				w.getDecorView().setBackgroundColor(0xFF0A0A0C);
+			}
+
+			Context ctx = getContext();
+			root = new FrameLayout(ctx);
+			root.setBackgroundColor(0xFF0A0A0C);
+
+			fullScreenContainer = new FrameLayout(ctx);
+			fullScreenContainer.setBackgroundColor(0xFF000000);
+			fullScreenContainer.setVisibility(View.GONE);
+
+			webView = new WebView(ctx);
+			webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+			webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+			webView.setVerticalScrollBarEnabled(false);
+			webView.setHorizontalScrollBarEnabled(false);
+			webView.setBackgroundColor(0xFF0A0A0C);
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+				webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+			}
+
+			WebSettings s = webView.getSettings();
+			s.setJavaScriptEnabled(true);
+			s.setDomStorageEnabled(true);
+			s.setDatabaseEnabled(true);
+			s.setCacheMode(WebSettings.LOAD_DEFAULT);
+			s.setMediaPlaybackRequiresUserGesture(false);
+			s.setUseWideViewPort(true);
+			s.setLoadWithOverviewMode(true);
+			s.setSupportMultipleWindows(false);
+			s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+				s.setAlgorithmicDarkeningAllowed(false);
+			} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+				s.setForceDark(WebSettings.FORCE_DARK_OFF);
+			}
+
+			try {
+				String ua = s.getUserAgentString();
+				if (ua != null) {
+					s.setUserAgentString(ua.replace("; wv", "").replace("Version/4.0 ", ""));
+				}
+			} catch (Throwable ignored) {
+			}
+
+			try {
+				CookieManager cm = CookieManager.getInstance();
+				cm.setAcceptCookie(true);
+				cm.setAcceptThirdPartyCookies(webView, true);
+			} catch (Throwable ignored) {
+			}
+
+			webView.setWebViewClient(new WebViewClient() {
+				@Override
+				public void onPageFinished(WebView view, String url) {
+					retryCount = 0;
+					injectAaPerfCss(view);
+					try {
+						CookieManager.getInstance().flush();
+					} catch (Throwable ignored) {
+					}
+				}
+
+				@Override
+				public void onReceivedError(WebView view, WebResourceRequest request,
+																		WebResourceError error) {
+					if ((request != null) && request.isForMainFrame()) {
+						String reqUrl = (request.getUrl() != null) ? request.getUrl().toString() : "";
+						if (reqUrl.startsWith(KRAL_URL) && (retryCount < 8)) {
+							retryCount++;
+							wakeKralBridge();
+							mainHandler.postDelayed(() -> {
+								if (webView != null) webView.loadUrl(KRAL_URL);
+							}, 1200L);
+						}
+					}
+				}
+			});
+
+			webView.setWebChromeClient(new WebChromeClient() {
+				@Override
+				public void onShowCustomView(View view, CustomViewCallback callback) {
+					if (customView != null) {
+						callback.onCustomViewHidden();
+						return;
+					}
+					customView = view;
+					customViewCallback = callback;
+					fullScreenContainer.addView(view, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+					fullScreenContainer.setVisibility(View.VISIBLE);
+					webView.setVisibility(View.INVISIBLE);
+				}
+
+				@Override
+				public void onHideCustomView() {
+					exitCustomView();
+				}
+			});
+
+			root.addView(webView, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+			root.addView(fullScreenContainer, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+			setContentView(root, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+
+			wakeKralBridge();
+			webView.loadUrl(KRAL_URL);
+		}
+
+		private void exitCustomView() {
+			if (customView == null) return;
+			try {
+				fullScreenContainer.removeView(customView);
+				fullScreenContainer.setVisibility(View.GONE);
+				webView.setVisibility(View.VISIBLE);
+				if (customViewCallback != null) customViewCallback.onCustomViewHidden();
+			} catch (Throwable ignored) {
+			}
+			customView = null;
+			customViewCallback = null;
+		}
+
+		private void injectAaPerfCss(WebView view) {
+			if (view == null) return;
+			try {
+				view.evaluateJavascript(
+						"(function(){" +
+								"if(location.hostname!=='127.0.0.1'||document.getElementById('kral-aa-perf'))return;" +
+								"var s=document.createElement('style');s.id='kral-aa-perf';" +
+								"s.textContent='*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}body{-webkit-tap-highlight-color:transparent;}';" +
+								"(document.head||document.documentElement).appendChild(s);" +
+								"})()",
+						null
+				);
+			} catch (Throwable ignored) {
+			}
+		}
+
+		@Nullable
+		View getTouchTarget() {
+			if ((customView != null) && (fullScreenContainer != null) &&
+					(fullScreenContainer.getVisibility() == View.VISIBLE)) {
+				return fullScreenContainer;
+			}
+			return webView;
+		}
+
+		void resumeWeb() {
+			if (webView == null) return;
+			try {
+				webView.onResume();
+				webView.resumeTimers();
+				String u = webView.getUrl();
+				if ((u == null) || u.isEmpty() || u.startsWith("chrome-error")) {
+					wakeKralBridge();
+					webView.loadUrl(KRAL_URL);
+				} else {
+					injectAaPerfCss(webView);
+				}
+			} catch (Throwable ignored) {
+			}
+		}
+
+		void goHome() {
+			exitCustomView();
+			if (webView != null) webView.loadUrl(KRAL_URL);
+		}
+
+		void goBack() {
+			if (customView != null) {
+				exitCustomView();
+				return;
+			}
+			if (webView == null) return;
+			String cur = webView.getUrl();
+			if ((cur != null) && cur.startsWith(KRAL_URL)) {
+				webView.evaluateJavascript(
+						"(function(){return (typeof window.kokpitBack==='function' && window.kokpitBack())?'1':'0';})()",
+						res -> {
+							if (!"\"1\"".equals(res) && (webView != null)) {
+								if (webView.canGoBack()) webView.goBack();
+							}
+						}
+				);
+			} else if (webView.canGoBack()) {
+				webView.goBack();
+			} else {
+				webView.loadUrl(KRAL_URL);
+			}
+		}
+
+		void destroyWeb() {
+			exitCustomView();
+			if (webView != null) {
+				try {
+					webView.stopLoading();
+					webView.destroy();
+				} catch (Throwable ignored) {
+				}
+				webView = null;
+			}
 		}
 	}
 }
