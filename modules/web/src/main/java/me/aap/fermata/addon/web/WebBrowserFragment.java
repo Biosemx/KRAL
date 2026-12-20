@@ -1,281 +1,438 @@
 package me.aap.fermata.addon.web;
 
-import android.content.Context;
-import android.content.SharedPreferences;
+import static android.os.Build.*;
+import static me.aap.fermata.addon.web.FermataWebClient.isYoutubeUri;
+import static me.aap.fermata.util.Utils.dynCtx;
 
-import androidx.annotation.IdRes;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Resources;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.res.ResourcesCompat;
 
-import java.util.Collection;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedList;
-import java.util.List;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-import me.aap.fermata.FermataApplication;
-import me.aap.fermata.addon.AddonInfo;
-import me.aap.fermata.addon.FermataAddon;
-import me.aap.fermata.addon.FermataFragmentAddon;
-import me.aap.fermata.ui.activity.MainActivityPrefs;
-import me.aap.utils.app.App;
-import me.aap.utils.function.BooleanSupplier;
-import me.aap.utils.function.IntSupplier;
+import me.aap.fermata.BuildConfig;
+import me.aap.fermata.addon.AddonManager;
+import me.aap.fermata.addon.web.yt.YoutubeFragment;
+import me.aap.fermata.ui.activity.MainActivityDelegate;
+import me.aap.fermata.ui.activity.MainActivityListener;
+import me.aap.fermata.ui.activity.VoiceCommand;
+import me.aap.fermata.ui.fragment.MainActivityFragment;
+import me.aap.utils.function.BooleanConsumer;
 import me.aap.utils.function.Supplier;
-import me.aap.utils.misc.ChangeableCondition;
+import me.aap.utils.log.Log;
+import me.aap.utils.pref.BasicPreferenceStore;
 import me.aap.utils.pref.PreferenceSet;
 import me.aap.utils.pref.PreferenceStore;
-import me.aap.utils.pref.SharedPreferenceStore;
-import me.aap.utils.text.TextUtils;
-import me.aap.utils.ui.fragment.ActivityFragment;
+import me.aap.utils.ui.UiUtils;
+import me.aap.utils.ui.menu.OverlayMenu;
+import me.aap.utils.ui.menu.OverlayMenuItem;
+import me.aap.utils.ui.view.ToolBarView;
 
-/**
- * @author Andrey Pavlenko
- */
 @Keep
 @SuppressWarnings("unused")
-public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceStore {
+public class WebBrowserFragment extends MainActivityFragment
+		implements OverlayMenu.SelectionHandler, MainActivityListener {
 	private static final String KRAL_URL = "http://127.0.0.1:8765";
-	@NonNull
-	private static final AddonInfo info = FermataAddon.findAddonInfo(WebBrowserAddon.class.getName());
-	private static final Pref<Supplier<String>> LAST_URL = Pref.s("LAST_URL", KRAL_URL);
-	public static final int DARK_MODE_DISABLED = 0;
-	public static final int DARK_MODE_ENABLED = 1;
-	public static final int DARK_MODE_AUTO = 2;
-	private static final Pref<IntSupplier> DARK_MODE = Pref.i("DARK_MODE", DARK_MODE_DISABLED);
-	private static final Pref<Supplier<String>> USER_AGENT = Pref.s("USER_AGENT",
-			"Mozilla/5.0 (Linux; Android {ANDROID_VERSION}) " +
-					"AppleWebKit/{WEBKIT_VERSION} (KHTML, like Gecko) " +
-					"Chrome/{CHROME_VERSION} Mobile Safari/{WEBKIT_VERSION}");
-	private static final Pref<Supplier<String>> USER_AGENT_DESKTOP = Pref.s("USER_AGENT_DESKTOP",
-			"Mozilla/5.0 (X11; Linux x86_64) " +
-					"AppleWebKit/{WEBKIT_VERSION} (KHTML, like Gecko) " +
-					"Chrome/{CHROME_VERSION} Safari/{WEBKIT_VERSION}");
-	private static final Pref<BooleanSupplier> DESKTOP_VERSION = Pref.b("DESKTOP_VERSION", false);
-	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", true);
-	private static final Pref<Supplier<String[]>> BOOKMARKS = Pref.sa("BOOKMARKS");
-	private final SharedPreferences prefs;
-	private boolean ignorePrefChange;
+	private boolean fullScreenOnResume;
 
-	public WebBrowserAddon() {
-		prefs = App.get().getSharedPreferences("web", Context.MODE_PRIVATE);
+	private void wakeKralBridge(Context ctx) {
 		try {
-			App.get().getHandler().post(() -> {
-				try {
-					getPreferenceStore().applyBooleanPref(WEB_OPEN_ON_START, true);
-					getPreferenceStore().applyIntPref(DARK_MODE, DARK_MODE_DISABLED);
-					MainActivityPrefs ap = MainActivityPrefs.get();
-					ap.setShowAddonOnStartPref(info.className);
-				} catch (Throwable ignored) {
-				}
-			});
-		} catch (Throwable ignored) {
-		}
+			Intent i = new Intent();
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			if (VERSION.SDK_INT >= VERSION_CODES.O) ctx.startForegroundService(i);
+			else ctx.startService(i);
+		} catch (Throwable ignored) {}
 	}
 
-	@IdRes
+	@SuppressWarnings("deprecation")
+	private void tuneWebView(FermataWebView webView) {
+		try {
+			webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+			webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+			webView.setVerticalScrollBarEnabled(false);
+			webView.setHorizontalScrollBarEnabled(false);
+			webView.setBackgroundColor(0xFF0A0A0C);
+			if (VERSION.SDK_INT >= VERSION_CODES.O) {
+				webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+			}
+			WebSettings s = webView.getSettings();
+			s.setDomStorageEnabled(true);
+			s.setDatabaseEnabled(true);
+			s.setCacheMode(WebSettings.LOAD_DEFAULT);
+			s.setMediaPlaybackRequiresUserGesture(false);
+			if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+				s.setAlgorithmicDarkeningAllowed(false);
+			} else if (VERSION.SDK_INT >= VERSION_CODES.Q) {
+				s.setForceDark(WebSettings.FORCE_DARK_OFF);
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	private void injectAaPerfCss(FermataWebView webView) {
+		if (!BuildConfig.AUTO) return;
+		try {
+			webView.evaluateJavascript(
+					"(function(){" +
+							"if(location.hostname!=='127.0.0.1'||document.getElementById('kral-aa-perf'))return;" +
+							"var s=document.createElement('style');s.id='kral-aa-perf';" +
+							"s.textContent='*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}body{-webkit-tap-highlight-color:transparent;}';" +
+							"(document.head||document.documentElement).appendChild(s);" +
+							"})()",
+					null
+			);
+		} catch (Throwable ignored) {}
+	}
+
 	@Override
-	public int getAddonId() {
+	public int getFragmentId() {
 		return me.aap.fermata.R.id.web_browser_fragment;
 	}
 
-	@NonNull
+	@Nullable
 	@Override
-	public AddonInfo getInfo() {
-		return info;
-	}
-
-	@NonNull
-	@Override
-	public ActivityFragment createFragment() {
-		return new WebBrowserFragment();
+	public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+													 @Nullable Bundle savedInstanceState) {
+		dynCtx(requireContext());
+		return inflater.inflate(R.layout.browser, container, false);
 	}
 
 	@Override
-	public void contributeSettings(Context ctx, PreferenceStore store, PreferenceSet set,
-																 ChangeableCondition visibility) {
-		getPreferenceStore().addBroadcastListener(this::onPreferenceChanged);
-		FermataApplication.get().getPreferenceStore().addBroadcastListener(this::onPreferenceChanged);
-		MainActivityPrefs.get().addBroadcastListener(this::onPreferenceChanged);
-		set.addListPref(o -> {
-			o.store = getPreferenceStore();
-			o.pref = getForceDarkPref();
-			o.title = R.string.force_dark;
-			o.subtitle = R.string.force_dark_sub;
-			o.visibility = visibility;
-			o.formatSubtitle = true;
-			o.values = new int[]{R.string.force_dark_disabled, R.string.force_dark_enabled, R.string.force_dark_auto};
-		});
+	public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+		WebBrowserAddon addon = getAddon();
+		if (addon == null) return;
 
-		if (getClass() == WebBrowserAddon.class) {
-			set.addBooleanPref(o -> {
-				o.store = getPreferenceStore();
-				o.pref = WEB_OPEN_ON_START;
-				o.title = R.string.open_on_start;
-				o.visibility = visibility;
-			});
-			set.addStringPref(o -> {
-				o.store = getPreferenceStore();
-				o.pref = getUserAgentPref();
-				o.title = R.string.user_agent;
-				o.stringHint = o.pref.getDefaultValue().get();
-				o.visibility = visibility;
-				o.maxLines = 3;
-			});
-			set.addStringPref(o -> {
-				o.store = getPreferenceStore();
-				o.pref = getUserAgentDesktopPref();
-				o.title = R.string.user_agent_desktop;
-				o.stringHint = o.pref.getDefaultValue().get();
-				o.visibility = visibility;
-				o.maxLines = 3;
-			});
+		Context ctx = view.getContext();
+		wakeKralBridge(ctx);
+		FermataWebView webView = view.findViewById(R.id.browserWebView);
+		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
+		FermataWebClient webClient = new FermataWebClient();
+		FermataChromeClient chromeClient = new FermataChromeClient(webView, fullScreenView);
+		webView.init(addon, webClient, chromeClient);
+		tuneWebView(webView);
+		webView.loadUrl(KRAL_URL);
+		webView.postDelayed(() -> {
+			try {
+				String u = webView.getUrl();
+				String t = webView.getTitle();
+				if (u == null || u.isEmpty() || u.startsWith("chrome-error") ||
+						(t != null && t.toLowerCase().contains("not available"))) {
+					wakeKralBridge(ctx);
+					webView.loadUrl(KRAL_URL);
+				} else {
+					injectAaPerfCss(webView);
+				}
+			} catch (Throwable ignored) {}
+		}, 1200);
+		webView.postDelayed(() -> injectAaPerfCss(webView), 3000);
+		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
+	}
+
+	@Override
+	public void onDestroyView() {
+		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
+		super.onDestroyView();
+	}
+
+	@Override
+	public void onRefresh(BooleanConsumer refreshing) {
+		FermataWebView v = getWebView();
+		if (v != null) {
+			FermataWebClient c = v.getWebViewClient();
+			if (c != null) {
+				c.loading = refreshing;
+				v.reload();
+			}
 		}
 	}
 
-	public void onPreferenceChanged(PreferenceStore store, List<Pref<?>> prefs) {
-		if (ignorePrefChange) return;
-		ignorePrefChange = true;
-
-		if (prefs.contains(getInfo().enabledPref)) {
-			if (!store.getBooleanPref(getInfo().enabledPref)) {
-				MainActivityPrefs ap = MainActivityPrefs.get();
-				getPreferenceStore().applyBooleanPref(WEB_OPEN_ON_START, false);
-				if (getInfo().className.equals(ap.getShowAddonOnStartPref()))
-					ap.setShowAddonOnStartPref(null);
+	@Override
+	public void onPause() {
+		super.onPause();
+		if (!BuildConfig.AUTO) return;
+		FermataWebView v = getWebView();
+		if (v == null) return;
+		FermataChromeClient chrome = v.getWebChromeClient();
+		if (chrome != null) {
+			if (chrome.isFullScreen()) {
+				chrome.exitFullScreen();
+				fullScreenOnResume = true;
+			} else {
+				fullScreenOnResume = false;
 			}
-		} else if (prefs.contains(WEB_OPEN_ON_START)) {
-			MainActivityPrefs ap = MainActivityPrefs.get();
-			if (store.getBooleanPref(WEB_OPEN_ON_START)) {
-				ap.setShowAddonOnStartPref(getInfo().className);
-			} else if (getInfo().className.equals(ap.getShowAddonOnStartPref())) {
-				ap.setShowAddonOnStartPref(null);
-			}
-		} else if (prefs.contains(MainActivityPrefs.SHOW_ADDON_ON_START)) {
-			getPreferenceStore().applyBooleanPref(WEB_OPEN_ON_START,
-					getInfo().className.equals(MainActivityPrefs.get().getShowAddonOnStartPref()));
 		}
-		ignorePrefChange = false;
-	}
-
-	public SharedPreferenceStore getPreferenceStore() {
-		return this;
-	}
-
-	private Collection<ListenerRef<Listener>> listeners;
-
-	@NonNull
-	@Override
-	public SharedPreferences getSharedPreferences() {
-		return prefs;
 	}
 
 	@Override
-	public Collection<ListenerRef<Listener>> getBroadcastEventListeners() {
-		return (listeners != null) ? listeners : (listeners = new LinkedList<>());
+	public void onResume() {
+		super.onResume();
+		FermataWebView v = getWebView();
+		if (v == null) return;
+		v.onResume();
+		v.resumeTimers();
+		if (BuildConfig.AUTO) {
+			injectAaPerfCss(v);
+			v.postDelayed(() -> injectAaPerfCss(v), 800);
+		}
+		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
+		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
+			FermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome != null) chrome.enterFullScreen();
+		}));
 	}
 
-	public Pref<IntSupplier> getForceDarkPref() {
-		return DARK_MODE;
+	protected void registerListeners(MainActivityDelegate a) {
+		a.addBroadcastListener(this, MainActivityListener.ACTIVITY_DESTROY);
 	}
 
-	public Pref<Supplier<String>> getUserAgentPref() {
-		return USER_AGENT;
+	protected void unregisterListeners(MainActivityDelegate a) {
+		FermataWebView v = getWebView();
+		WebBrowserAddon addon = getAddon();
+		a.removeBroadcastListener(this);
+		if ((addon != null) && (v != null)) addon.getPreferenceStore().removeBroadcastListener(v);
 	}
 
-	public Pref<Supplier<String>> getUserAgentDesktopPref() {
-		return USER_AGENT_DESKTOP;
+	@Override
+	public void onActivityEvent(MainActivityDelegate a, long e) {
+		if (e == ACTIVITY_DESTROY) unregisterListeners(a);
 	}
 
-	public String getUserAgentDesktop() {
-		Pref<Supplier<String>> p = getUserAgentDesktopPref();
-		String ua = getPreferenceStore().getStringPref(p);
-		return TextUtils.isNullOrBlank(ua) ? p.getDefaultValue().get() : ua;
+	@Override
+	public void setInput(Object input) {
+		loadUrl(input.toString());
 	}
 
-	public String getUserAgent() {
-		Pref<Supplier<String>> p = getUserAgentPref();
-		String ua = getPreferenceStore().getStringPref(p);
-		return TextUtils.isNullOrBlank(ua) ? p.getDefaultValue().get() : ua;
+	public void loadUrl(String url) {
+		if (Uri.parse(url).getScheme() == null) url = getSearchUrl() + url;
+		FermataWebView v = getWebView();
+		if (v != null) {
+			if (!(this instanceof YoutubeFragment) && isYoutubeUri(Uri.parse(url)) &&
+					AddonManager.get().hasAddon(me.aap.fermata.R.id.youtube_fragment)) {
+				String u = url;
+				MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(a -> {
+					if (a.showFragment(me.aap.fermata.R.id.youtube_fragment) instanceof YoutubeFragment f)
+						f.loadUrl(u);
+				});
+			} else {
+				v.loadUrl(url);
+			}
+		} else {
+			WebBrowserAddon addon = AddonManager.get().getAddon(WebBrowserAddon.class);
+			if (addon != null) addon.setLastUrl(url);
+		}
 	}
 
-	public boolean isDisableDark() {
+	@Nullable
+	public String getUrl() {
+		WebView v = getWebView();
+		return (v == null) ? null : v.getUrl();
+	}
+
+	@Override
+	public boolean isRootPage() {
+		FermataWebView v = getWebView();
+		if ((v == null) || (v.getWebChromeClient() == null)) return true;
+		return !v.getWebChromeClient().isFullScreen() && !v.canGoBack();
+	}
+
+	@Override
+	public boolean onBackPressed() {
+		FermataWebView v = getWebView();
+		if (v == null) return false;
+		FermataChromeClient chrome = v.getWebChromeClient();
+		if ((chrome != null) && chrome.isFullScreen()) {
+			chrome.exitFullScreen();
+			return true;
+		}
+		String cur = v.getUrl();
+		if (cur != null && cur.startsWith(KRAL_URL)) {
+			v.evaluateJavascript(
+					"(function(){return (typeof window.kokpitBack==='function' && window.kokpitBack())?'1':'0';})()",
+					res -> {
+						if (!"\"1\"".equals(res) && v.canGoBack()) v.goBack();
+					}
+			);
+			return true;
+		}
+		if (v.canGoBack()) {
+			v.goBack();
+			return true;
+		}
+		v.loadUrl(KRAL_URL);
 		return true;
 	}
 
-	public boolean isForceDark() {
-		return false;
+	@Override
+	public ToolBarView.Mediator getToolBarMediator() {
+		return WebToolBarMediator.getInstance();
 	}
 
-	public boolean isAutoDark() {
-		return false;
+	@Nullable
+	protected WebBrowserAddon getAddon() {
+		return AddonManager.get().getAddon(WebBrowserAddon.class);
 	}
 
-	public Pref<BooleanSupplier> getDesktopVersionPref() {
-		return DESKTOP_VERSION;
+	@Nullable
+	protected FermataWebView getWebView() {
+		View v = getView();
+		return (v != null) ? v.findViewById(R.id.browserWebView) : null;
 	}
 
-	public Pref<Supplier<String[]>> getBookmarksPref() {
-		return BOOKMARKS;
-	}
+	@Override
+	public void contributeToNavBarMenu(OverlayMenu.Builder b) {
+		WebBrowserAddon a = getAddon();
+		FermataWebView v = getWebView();
+		if ((a == null) || (v == null)) return;
 
-	public boolean isDesktopVersion() {
-		return getPreferenceStore().getBooleanPref(getDesktopVersionPref());
-	}
+		Context ctx = dynCtx(requireContext());
+		Resources res = ctx.getResources();
+		Resources.Theme theme = ctx.getTheme();
+		b.addItem(me.aap.fermata.R.id.refresh,
+				ResourcesCompat.getDrawable(res, me.aap.fermata.R.drawable.refresh, theme),
+				res.getString(me.aap.fermata.R.string.refresh)).setHandler(this);
 
-	public void setDesktopVersion(boolean v) {
-		getPreferenceStore().applyBooleanPref(DESKTOP_VERSION, v);
-	}
-
-	Map<String, String> getBookmarks() {
-		String[] p = getPreferenceStore().getStringArrayPref(getBookmarksPref());
-		if (p.length == 0) return Collections.emptyMap();
-
-		Map<String, String> m = new LinkedHashMap<>(p.length);
-		for (int i = 0; i < p.length; i++) {
-			m.put(p[i], p[++i]);
+		if (isDesktopVersionSupported()) {
+			b.addItem(R.id.desktop_version,
+							ResourcesCompat.getDrawable(res, R.drawable.desktop, theme),
+							res.getString(R.string.desktop_version)).setChecked(a.isDesktopVersion())
+					.setHandler(this);
 		}
-		return m;
-	}
 
-	void addBookmark(String name, String url) {
-		Map<String, String> m = getBookmarks();
+		FermataChromeClient chrome = v.getWebChromeClient();
+		if (chrome == null) return;
 
-		if (m.isEmpty()) {
-			setBookmarks(Collections.singletonMap(url, name));
+		if (!chrome.isFullScreen()) {
+			if (chrome.canEnterFullScreen()) {
+				b.addItem(R.id.fullscreen,
+						ResourcesCompat.getDrawable(res, R.drawable.fullscreen, theme),
+						res.getString(R.string.full_screen)).setHandler(this);
+			}
 		} else {
-			m.put(url, name);
-			setBookmarks(m);
+			b.addItem(R.id.fullscreen_exit,
+					ResourcesCompat.getDrawable(res, R.drawable.fullscreen_exit, theme),
+					res.getString(R.string.full_screen_exit)).setHandler(this);
 		}
+
+		b.addItem(me.aap.fermata.R.id.bookmarks,
+				ResourcesCompat.getDrawable(res, me.aap.fermata.R.drawable.bookmark_filled, theme),
+				res.getText(me.aap.fermata.R.string.bookmarks)).setSubmenu(this::bookmarksMenu);
 	}
 
-	void removeBookmark(String url) {
-		Map<String, String> m = getBookmarks();
-
-		if (!m.isEmpty()) {
-			m.remove(url);
-			setBookmarks(m);
-		}
+	protected boolean isDesktopVersionSupported() {
+		return true;
 	}
 
-	void setBookmarks(Map<String, String> m) {
-		String[] p = new String[m.size() * 2];
+	@Override
+	public boolean menuItemSelected(OverlayMenuItem item) {
+		FermataWebView v = getWebView();
+		if (v == null) return false;
+		int id = item.getItemId();
+		if (id == me.aap.fermata.R.id.refresh) {
+			v.reload();
+			return true;
+		} else if (id == R.id.desktop_version) {
+			WebBrowserAddon addon = getAddon();
+			if (addon != null) addon.setDesktopVersion(!addon.isDesktopVersion());
+			return true;
+		} else if (id == R.id.fullscreen || id == R.id.fullscreen_exit) {
+			FermataChromeClient chrome = v.getWebChromeClient();
+			if (chrome == null) return false;
+			if (id == R.id.fullscreen) chrome.enterFullScreen();
+			else chrome.exitFullScreen();
+			return true;
+		}
+		return false;
+	}
+
+	public void bookmarksMenu(OverlayMenu.Builder b) {
+		WebBrowserAddon a = getAddon();
+		if (a == null) return;
+		b.addItem(me.aap.fermata.R.id.bookmark_create, me.aap.fermata.R.string.create_bookmark)
+				.setSubmenu(this::createBookmark);
 		int i = 0;
-
-		for (Map.Entry<String, String> e : m.entrySet()) {
-			p[i++] = e.getKey();
-			p[i++] = e.getValue();
+		for (Map.Entry<String, String> e : a.getBookmarks().entrySet()) {
+			b.addItem(UiUtils.getArrayItemId(i++), e.getValue()).setData(e.getKey())
+					.setHandler(this::bookmarkSelected);
 		}
-
-		getPreferenceStore().applyStringArrayPref(getBookmarksPref(), p);
 	}
 
-	String getLastUrl() {
-		return KRAL_URL;
+	private void createBookmark(OverlayMenu.Builder b) {
+		FermataWebView v = getWebView();
+		if (v == null) return;
+		PreferenceStore store = new BasicPreferenceStore();
+		PreferenceStore.Pref<Supplier<String>> name = PreferenceStore.Pref.s("name", v.getTitle());
+		PreferenceStore.Pref<Supplier<String>> url = PreferenceStore.Pref.s("url", v.getUrl());
+		PreferenceSet set = new PreferenceSet();
+		set.addStringPref(o -> { o.store = store; o.pref = name; o.title = me.aap.fermata.R.string.bookmark_name; });
+		set.addStringPref(o -> { o.store = store; o.pref = url; o.title = R.string.url; });
+		set.addToMenu(b, true);
+		b.setCloseHandlerHandler(m -> {
+			WebBrowserAddon a = getAddon();
+			if (a != null) a.addBookmark(store.getStringPref(name), store.getStringPref(url));
+		});
 	}
 
-	void setLastUrl(String url) {
-		getPreferenceStore().applyStringPref(LAST_URL, KRAL_URL);
+	private boolean bookmarkSelected(OverlayMenuItem item) {
+		if (item.isLongClick()) {
+			String url = item.getData();
+			item.getMenu().show(b ->
+					b.addItem(me.aap.fermata.R.id.bookmark_remove, me.aap.fermata.R.string.remove_bookmark)
+							.setHandler(i -> {
+								WebBrowserAddon a = getAddon();
+								if (a != null) a.removeBookmark(url);
+								return true;
+							})
+			);
+		} else {
+			loadUrl(item.getData());
+		}
+		return true;
+	}
+
+	@Override
+	public boolean isVoiceCommandsSupported() {
+		return true;
+	}
+
+	@Override
+	public void voiceCommand(VoiceCommand cmd) {
+		String q = cmd.getQuery();
+		if (cmd.isOpen()) {
+			WebBrowserAddon a = getAddon();
+			if (a != null) {
+				for (Map.Entry<String, String> e : a.getBookmarks().entrySet()) {
+					if (q.equalsIgnoreCase(e.getValue())) {
+						loadUrl(e.getKey());
+						return;
+					}
+				}
+			}
+		}
+		try {
+			var encoded = (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU)
+					? URLEncoder.encode(q, StandardCharsets.UTF_8)
+					: URLEncoder.encode(q, "UTF-8");
+			loadUrl(getSearchUrl() + encoded);
+		} catch (UnsupportedEncodingException ex) {
+			Log.e(ex, "Failed to encode query ", q);
+		}
+	}
+
+	protected String getSearchUrl() {
+		return "https://www.google.com/search?q=";
 	}
 }
