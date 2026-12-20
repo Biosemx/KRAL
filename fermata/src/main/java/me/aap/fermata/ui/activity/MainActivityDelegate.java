@@ -145,9 +145,6 @@ import me.aap.utils.ui.view.FloatingButton;
 import me.aap.utils.ui.view.NavBarView;
 import me.aap.utils.ui.view.ToolBarView;
 
-/**
- * @author Andrey Pavlenko
- */
 public class MainActivityDelegate extends ActivityDelegate
 		implements MediaSessionCallbackAssistant, PreferenceStore.Listener {
 	public static final String INTENT_ACTION_OPEN = "open";
@@ -228,7 +225,10 @@ public class MainActivityDelegate extends ActivityDelegate
 		int navId;
 		int fragmentId;
 
-		if (state != null) {
+		if (isCarActivity()) {
+			navId = R.id.web_browser_fragment;
+			fragmentId = R.id.web_browser_fragment;
+		} else if (state != null) {
 			navId = state.getInt("navId", ID_NULL);
 			fragmentId = state.getInt("fragmentId", ID_NULL);
 		} else {
@@ -257,6 +257,12 @@ public class MainActivityDelegate extends ActivityDelegate
 			} else {
 				Log.d("Requested permissions: ", Arrays.toString(perms),
 						". Result: " + Arrays.toString(result));
+			}
+
+			if (isCarActivity()) {
+				setActiveNavItemId(R.id.web_browser_fragment);
+				showFragment(R.id.web_browser_fragment);
+				return;
 			}
 
 			if (fragmentId != ID_NULL) {
@@ -328,6 +334,12 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private void defaultIntent() {
+		if (isCarActivity()) {
+			setActiveNavItemId(R.id.web_browser_fragment);
+			showFragment(R.id.web_browser_fragment);
+			return;
+		}
+
 		if (getActiveFragment() != null) {
 			checkUpdates();
 			return;
@@ -389,8 +401,15 @@ public class MainActivityDelegate extends ActivityDelegate
 	public void onActivityResume() {
 		super.onActivityResume();
 		checkMirroringMode(true);
-		if (AUTO && getAppActivity().isCarActivity())
+		if (AUTO && getAppActivity().isCarActivity()) {
 			getMediaServiceBinder().getMediaSessionCallback().onCarScreenShown();
+			post(() -> {
+				if (getActiveFragmentId() != R.id.web_browser_fragment) {
+					setActiveNavItemId(R.id.web_browser_fragment);
+					showFragment(R.id.web_browser_fragment);
+				}
+			});
+		}
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
 				((FermataActivityAddon) addon).onActivityResume(this);
@@ -567,7 +586,6 @@ public class MainActivityDelegate extends ActivityDelegate
 		return navBarMediator;
 	}
 
-
 	public ControlPanelView getControlPanel() {
 		return controlPanel;
 	}
@@ -590,8 +608,8 @@ public class MainActivityDelegate extends ActivityDelegate
 			this.barsHidden = barsHidden;
 			int visibility = barsHidden ? GONE : VISIBLE;
 			ToolBarView tb = getToolBar();
-			if (tb.getMediator() != ToolBarView.Mediator.Invisible.instance) tb.setVisibility(visibility);
-			getNavBar().setVisibility(visibility);
+			if (tb != null && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) tb.setVisibility(visibility);
+			if (getNavBar() != null) getNavBar().setVisibility(visibility);
 		});
 	}
 
@@ -693,6 +711,10 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public void backToNavFragment() {
+		if (isCarActivity()) {
+			showFragment(R.id.web_browser_fragment);
+			return;
+		}
 		int id = getActiveNavItemId();
 		showFragment((id == ID_NULL) ? R.id.folders_fragment : id);
 	}
@@ -706,7 +728,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Override
 	public ActivityFragment showFragment(int id, Object input) {
 		BodyLayout b = getBody();
-		if (b.isVideoMode()) b.setMode(BodyLayout.Mode.BOTH);
+		if (b != null && b.isVideoMode()) b.setMode(BodyLayout.Mode.BOTH);
 		return super.showFragment(id, input);
 	}
 
@@ -1144,7 +1166,6 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		private void migratePrefs() {
-			// Rename old prefs
 			var oldTheme = Pref.i("THEME", THEME_DARK);
 			var oldScale = Pref.f("MEDIA_ITEM_SCALE", 1f);
 			var fbLongPress = Pref.i("FB_LONG_PRESS", 0);
@@ -1345,3 +1366,4 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 }
+bu dosyayı da atıyorum tam yapıştırıcak şekilde ayarla bana
