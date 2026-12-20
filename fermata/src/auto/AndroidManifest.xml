@@ -31,9 +31,14 @@
     <application
         android:icon="@drawable/launcher"
         android:usesCleartextTraffic="true">
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
+        
+    <provider
+        android:name="ai.onnxruntime.TelemetryInitializer"
+        android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+        tools:node="remove" />
+    <meta-data
+        android:name="xposedmodule"
+        android:value="true" />
         <meta-data
             android:name="xposeddescription"
             android:value="Android Auto hooks" />
