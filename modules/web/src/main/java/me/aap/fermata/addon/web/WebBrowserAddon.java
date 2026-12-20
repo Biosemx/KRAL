@@ -43,7 +43,7 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 	public static final int DARK_MODE_DISABLED = 0;
 	public static final int DARK_MODE_ENABLED = 1;
 	public static final int DARK_MODE_AUTO = 2;
-	private static final Pref<IntSupplier> DARK_MODE = Pref.i("DARK_MODE", DARK_MODE_AUTO);
+	private static final Pref<IntSupplier> DARK_MODE = Pref.i("DARK_MODE", DARK_MODE_DISABLED);
 	private static final Pref<Supplier<String>> USER_AGENT = Pref.s("USER_AGENT",
 			"Mozilla/5.0 (Linux; Android {ANDROID_VERSION}) " +
 					"AppleWebKit/{WEBKIT_VERSION} (KHTML, like Gecko) " +
@@ -64,6 +64,7 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 			App.get().getHandler().post(() -> {
 				try {
 					getPreferenceStore().applyBooleanPref(WEB_OPEN_ON_START, true);
+					getPreferenceStore().applyIntPref(DARK_MODE, DARK_MODE_DISABLED);
 					MainActivityPrefs ap = MainActivityPrefs.get();
 					ap.setShowAddonOnStartPref(info.className);
 				} catch (Throwable ignored) {
@@ -200,15 +201,15 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 	}
 
 	public boolean isDisableDark() {
-		return getPreferenceStore().getIntPref(getForceDarkPref()) == 0;
+		return true;
 	}
 
 	public boolean isForceDark() {
-		return getPreferenceStore().getIntPref(getForceDarkPref()) == 1;
+		return false;
 	}
 
 	public boolean isAutoDark() {
-		return getPreferenceStore().getIntPref(getForceDarkPref()) == 2;
+		return false;
 	}
 
 	public Pref<BooleanSupplier> getDesktopVersionPref() {
