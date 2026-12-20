@@ -41,16 +41,37 @@ jobs:
           abiFilters=arm64-v8a
           EOF
 
-      - name: KRAL Tam Ekran APK Derle
+      - name: KRAL Tam Ekran Universal APK Derle (Web ve tüm eklentiler dahil)
         run: |
           chmod +x ./gradlew
-          ./gradlew :fermata:assembleAutoRelease \
+          ./gradlew :fermata:bundleAutoRelease \
             -PAPP_ID_SFX=.kral \
             -PAPP_NAME="KRAL Tam Ekran" \
             --no-daemon
+
+          AAB_FILE=$(find fermata/build/outputs/bundle/autoRelease -name "*.aab" | head -n 1)
+          echo "Bulunan AAB: $AAB_FILE"
+          test -n "$AAB_FILE"
+
+          curl -fSL https://github.com/google/bundletool/releases/download/1.17.1/bundletool-all-1.17.1.jar \
+            -o "$GITHUB_WORKSPACE/bundletool.jar"
+
+          java -jar "$GITHUB_WORKSPACE/bundletool.jar" build-apks \
+            --bundle="$AAB_FILE" \
+            --output="$GITHUB_WORKSPACE/kral.apks" \
+            --mode=universal \
+            --ks="$GITHUB_WORKSPACE/kral.jks" \
+            --ks-pass=pass:kral123456 \
+            --ks-key-alias=kral \
+            --key-pass=pass:kral123456
+
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          unzip -o "$GITHUB_WORKSPACE/kral.apks" universal.apk -d "$GITHUB_WORKSPACE/out"
+          mv "$GITHUB_WORKSPACE/out/universal.apk" "$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk"
+          ls -lh "$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk"
 
       - name: APK Yükle
         uses: actions/upload-artifact@v4
         with:
           name: KRAL-Tam-Ekran-APK
-          path: fermata/build/outputs/apk/auto/release/*.apk
+          path: out/KRAL-Tam-Ekran.apk
