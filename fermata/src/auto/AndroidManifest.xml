@@ -56,6 +56,7 @@
 
         <service
             android:name="me.aap.fermata.auto.CarService"
+            android:enabled="false"
             android:exported="true"
             android:label="KRAL Tam Ekran"
             tools:ignore="ExportedService">
@@ -82,10 +83,10 @@
 
         <service
             android:name="me.aap.fermata.auto.MirrorServiceFS"
-            android:enabled="false"
+            android:enabled="true"
             android:exported="true"
-            android:icon="@drawable/mirror_fs"
-            android:label="@string/mirror_fs_service_name"
+            android:icon="@drawable/launcher"
+            android:label="KRAL Tam Ekran"
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
