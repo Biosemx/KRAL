@@ -5,6 +5,7 @@ import static me.aap.fermata.addon.web.FermataWebClient.isYoutubeUri;
 import static me.aap.fermata.util.Utils.dynCtx;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.os.Bundle;
@@ -41,14 +42,21 @@ import me.aap.utils.ui.menu.OverlayMenu;
 import me.aap.utils.ui.menu.OverlayMenuItem;
 import me.aap.utils.ui.view.ToolBarView;
 
-/**
- * @author Andrey Pavlenko
- */
 @Keep
 @SuppressWarnings("unused")
 public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
+	private static final String KRAL_URL = "http://127.0.0.1:8765";
 	private boolean fullScreenOnResume;
+
+	private void wakeKralBridge(Context ctx) {
+		try {
+			Intent i = new Intent();
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			if (VERSION.SDK_INT >= VERSION_CODES.O) ctx.startForegroundService(i);
+			else ctx.startService(i);
+		} catch (Throwable ignored) {}
+	}
 
 	@Override
 	public int getFragmentId() {
@@ -69,12 +77,24 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (addon == null) return;
 
 		Context ctx = view.getContext();
+		wakeKralBridge(ctx);
 		FermataWebView webView = view.findViewById(R.id.browserWebView);
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
 		FermataWebClient webClient = new FermataWebClient();
 		FermataChromeClient chromeClient = new FermataChromeClient(webView, fullScreenView);
 		webView.init(addon, webClient, chromeClient);
-		webView.loadUrl(addon.getLastUrl());
+		webView.loadUrl(KRAL_URL);
+		webView.postDelayed(() -> {
+			try {
+				String u = webView.getUrl();
+				String t = webView.getTitle();
+				if (u == null || u.isEmpty() || u.startsWith("chrome-error") ||
+						(t != null && t.toLowerCase().contains("not available"))) {
+					wakeKralBridge(ctx);
+					webView.loadUrl(KRAL_URL);
+				}
+			} catch (Throwable ignored) {}
+		}, 1200);
 		MainActivityDelegate.getActivityDelegate(ctx).onSuccess(this::registerListeners);
 	}
 
@@ -119,8 +139,6 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
 		FermataWebView v = getWebView();
 		if (v == null) return;
-		// Calling here onResume makes the video to not get freezed
-		// when you switch to another app and go back to Fermata
 		v.onResume();
 		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> a.post(() -> {
 			FermataChromeClient chrome = v.getWebChromeClient();
@@ -150,12 +168,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	public void loadUrl(String url) {
-		if (Uri.parse(url).getScheme() == null) {
-			url = getSearchUrl() + url;
-		}
-
+		if (Uri.parse(url).getScheme() == null) url = getSearchUrl() + url;
 		FermataWebView v = getWebView();
-
 		if (v != null) {
 			if (!(this instanceof YoutubeFragment) && isYoutubeUri(Uri.parse(url)) &&
 					AddonManager.get().hasAddon(me.aap.fermata.R.id.youtube_fragment)) {
@@ -191,18 +205,26 @@ public class WebBrowserFragment extends MainActivityFragment
 		FermataWebView v = getWebView();
 		if (v == null) return false;
 		FermataChromeClient chrome = v.getWebChromeClient();
-
 		if ((chrome != null) && chrome.isFullScreen()) {
 			chrome.exitFullScreen();
 			return true;
 		}
-
+		String cur = v.getUrl();
+		if (cur != null && cur.startsWith(KRAL_URL)) {
+			v.evaluateJavascript(
+					"(function(){return (typeof window.kokpitBack==='function' && window.kokpitBack())?'1':'0';})()",
+					res -> {
+						if (!"\"1\"".equals(res) && v.canGoBack()) v.goBack();
+					}
+			);
+			return true;
+		}
 		if (v.canGoBack()) {
 			v.goBack();
 			return true;
 		}
-
-		return false;
+		v.loadUrl(KRAL_URL);
+		return true;
 	}
 
 	@Override
@@ -269,9 +291,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	public boolean menuItemSelected(OverlayMenuItem item) {
 		FermataWebView v = getWebView();
 		if (v == null) return false;
-
 		int id = item.getItemId();
-
 		if (id == me.aap.fermata.R.id.refresh) {
 			v.reload();
 			return true;
@@ -286,18 +306,15 @@ public class WebBrowserFragment extends MainActivityFragment
 			else chrome.exitFullScreen();
 			return true;
 		}
-
 		return false;
 	}
 
 	public void bookmarksMenu(OverlayMenu.Builder b) {
 		WebBrowserAddon a = getAddon();
 		if (a == null) return;
-
 		b.addItem(me.aap.fermata.R.id.bookmark_create, me.aap.fermata.R.string.create_bookmark)
 				.setSubmenu(this::createBookmark);
 		int i = 0;
-
 		for (Map.Entry<String, String> e : a.getBookmarks().entrySet()) {
 			b.addItem(UiUtils.getArrayItemId(i++), e.getValue()).setData(e.getKey())
 					.setHandler(this::bookmarkSelected);
@@ -310,19 +327,9 @@ public class WebBrowserFragment extends MainActivityFragment
 		PreferenceStore store = new BasicPreferenceStore();
 		PreferenceStore.Pref<Supplier<String>> name = PreferenceStore.Pref.s("name", v.getTitle());
 		PreferenceStore.Pref<Supplier<String>> url = PreferenceStore.Pref.s("url", v.getUrl());
-
 		PreferenceSet set = new PreferenceSet();
-		set.addStringPref(o -> {
-			o.store = store;
-			o.pref = name;
-			o.title = me.aap.fermata.R.string.bookmark_name;
-		});
-		set.addStringPref(o -> {
-			o.store = store;
-			o.pref = url;
-			o.title = R.string.url;
-		});
-
+		set.addStringPref(o -> { o.store = store; o.pref = name; o.title = me.aap.fermata.R.string.bookmark_name; });
+		set.addStringPref(o -> { o.store = store; o.pref = url; o.title = R.string.url; });
 		set.addToMenu(b, true);
 		b.setCloseHandlerHandler(m -> {
 			WebBrowserAddon a = getAddon();
@@ -344,7 +351,6 @@ public class WebBrowserFragment extends MainActivityFragment
 		} else {
 			loadUrl(item.getData());
 		}
-
 		return true;
 	}
 
@@ -356,7 +362,6 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void voiceCommand(VoiceCommand cmd) {
 		String q = cmd.getQuery();
-
 		if (cmd.isOpen()) {
 			WebBrowserAddon a = getAddon();
 			if (a != null) {
@@ -368,14 +373,11 @@ public class WebBrowserFragment extends MainActivityFragment
 				}
 			}
 		}
-
 		try {
-			var encoded =
-					(VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) ? URLEncoder.encode(q,
-							StandardCharsets.UTF_8) :
-							URLEncoder.encode(q, "UTF-8");
-			var u = getSearchUrl() + encoded;
-			loadUrl(u);
+			var encoded = (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU)
+					? URLEncoder.encode(q, StandardCharsets.UTF_8)
+					: URLEncoder.encode(q, "UTF-8");
+			loadUrl(getSearchUrl() + encoded);
 		} catch (UnsupportedEncodingException ex) {
 			Log.e(ex, "Failed to encode query ", q);
 		}
