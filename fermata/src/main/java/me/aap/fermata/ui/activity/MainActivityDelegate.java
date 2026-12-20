@@ -43,7 +43,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.net.Uri;
 import android.os.Build.VERSION;
@@ -212,6 +211,34 @@ public class MainActivityDelegate extends ActivityDelegate
 		return (u != null) && INTENT_SCHEME.equals(u.getScheme()) ? u.getHost() : null;
 	}
 
+	private int getWebBrowserFragmentId() {
+		int id = getResources().getIdentifier("web_browser_fragment", "id",
+				getContext().getPackageName());
+		if (id != 0) return id;
+		for (FermataAddon addon : AddonManager.get().getAddons()) {
+			if (addon instanceof FermataFragmentAddon fa) {
+				String cn = fa.getClass().getName().toLowerCase(Locale.ROOT);
+				if (cn.contains("webbrowser")) return fa.getFragmentId();
+			}
+		}
+		for (FermataAddon addon : AddonManager.get().getAddons()) {
+			if (addon instanceof FermataFragmentAddon fa) {
+				String cn = fa.getClass().getName().toLowerCase(Locale.ROOT);
+				if (cn.contains(".addon.web.") && !cn.contains("youtube")) return fa.getFragmentId();
+			}
+		}
+		return ID_NULL;
+	}
+
+	private boolean showWebBrowserIfAvailable() {
+		int webId = getWebBrowserFragmentId();
+		if (webId == ID_NULL) return false;
+		setActiveNavItemId(webId);
+		showFragment(webId);
+		setBarsHidden(true);
+		return true;
+	}
+
 	@Override
 	public void onActivityCreate(@Nullable Bundle state) {
 		super.onActivityCreate(state);
@@ -225,10 +252,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		int navId;
 		int fragmentId;
 
-		if (isCarActivity()) {
-			navId = R.id.web_browser_fragment;
-			fragmentId = R.id.web_browser_fragment;
-		} else if (state != null) {
+		if (!isCarActivity() && (state != null)) {
 			navId = state.getInt("navId", ID_NULL);
 			fragmentId = state.getInt("fragmentId", ID_NULL);
 		} else {
@@ -259,9 +283,7 @@ public class MainActivityDelegate extends ActivityDelegate
 						". Result: " + Arrays.toString(result));
 			}
 
-			if (isCarActivity()) {
-				setActiveNavItemId(R.id.web_browser_fragment);
-				showFragment(R.id.web_browser_fragment);
+			if (isCarActivity() && showWebBrowserIfAvailable()) {
 				return;
 			}
 
@@ -334,9 +356,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private void defaultIntent() {
-		if (isCarActivity()) {
-			setActiveNavItemId(R.id.web_browser_fragment);
-			showFragment(R.id.web_browser_fragment);
+		if (isCarActivity() && showWebBrowserIfAvailable()) {
 			return;
 		}
 
@@ -403,11 +423,15 @@ public class MainActivityDelegate extends ActivityDelegate
 		checkMirroringMode(true);
 		if (AUTO && getAppActivity().isCarActivity()) {
 			getMediaServiceBinder().getMediaSessionCallback().onCarScreenShown();
+		}
+		if (isCarActivity()) {
 			post(() -> {
-				if (getActiveFragmentId() != R.id.web_browser_fragment) {
-					setActiveNavItemId(R.id.web_browser_fragment);
-					showFragment(R.id.web_browser_fragment);
+				int webId = getWebBrowserFragmentId();
+				if ((webId != ID_NULL) && (getActiveFragmentId() != webId)) {
+					setActiveNavItemId(webId);
+					showFragment(webId);
 				}
+				setBarsHidden(true);
 			});
 		}
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
@@ -605,11 +629,14 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	public void setBarsHidden(boolean barsHidden) {
 		App.get().getHandler().post(() -> {
-			this.barsHidden = barsHidden;
-			int visibility = barsHidden ? GONE : VISIBLE;
+			boolean hide = barsHidden || isCarActivity();
+			this.barsHidden = hide;
+			int visibility = hide ? GONE : VISIBLE;
 			ToolBarView tb = getToolBar();
-			if (tb != null && tb.getMediator() != ToolBarView.Mediator.Invisible.instance) tb.setVisibility(visibility);
-			if (getNavBar() != null) getNavBar().setVisibility(visibility);
+			if (tb != null) tb.setVisibility(visibility);
+			NavBarView nb = getNavBar();
+			if (nb != null) nb.setVisibility(visibility);
+			if (isCarActivity() && (floatingButton != null)) floatingButton.setVisibility(GONE);
 		});
 	}
 
@@ -711,8 +738,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public void backToNavFragment() {
-		if (isCarActivity()) {
-			showFragment(R.id.web_browser_fragment);
+		if (isCarActivity() && showWebBrowserIfAvailable()) {
 			return;
 		}
 		int id = getActiveNavItemId();
@@ -1021,6 +1047,13 @@ public class MainActivityDelegate extends ActivityDelegate
 		floatingButton = a.findViewById(R.id.floating_button);
 		floatingButton.setScale(getPrefs().getTextIconSizePref(this));
 		controlPanel.bind(getMediaServiceBinder());
+
+		if (isCarActivity()) {
+			barsHidden = true;
+			if (toolBar != null) toolBar.setVisibility(GONE);
+			if (navBar != null) navBar.setVisibility(GONE);
+			if (floatingButton != null) floatingButton.setVisibility(GONE);
+		}
 
 		if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !a.isCarActivity()) {
 			ViewCompat.setOnApplyWindowInsetsListener(toolBar, (v, insets) -> {
@@ -1366,4 +1399,3 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 }
-bu dosyayı da atıyorum tam yapıştırıcak şekilde ayarla bana
