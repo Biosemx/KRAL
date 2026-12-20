@@ -93,6 +93,19 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		} catch (Throwable ignored) {}
 	}
 
+	private void forceKralCockpit(MainActivityDelegate d) {
+		try {
+			d.setActiveNavItemId(R.id.web_browser_fragment);
+			ActivityFragment f = d.getActiveFragment();
+			if ((f == null) || (f.getFragmentId() != R.id.web_browser_fragment)) {
+				d.showFragment(R.id.web_browser_fragment);
+			}
+			d.setBarsHidden(true);
+		} catch (Throwable err) {
+			Log.e(err, "Failed to open KRAL cockpit");
+		}
+	}
+
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		MainActivityDelegate.setTheme(this, true);
@@ -125,17 +138,9 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		delegate = completed(d);
 		d.onActivityCreate(state);
 		wakeKralBridge();
-		d.postDelayed(() -> {
-			try { d.showFragment(R.id.web_browser_fragment); } catch (Throwable ignored) {}
-		}, 200);
-		d.postDelayed(() -> {
-			try {
-				if (d.getActiveFragment() == null ||
-						d.getActiveFragment().getFragmentId() != R.id.web_browser_fragment) {
-					d.showFragment(R.id.web_browser_fragment);
-				}
-			} catch (Throwable ignored) {}
-		}, 900);
+		d.postDelayed(() -> forceKralCockpit(d), 150);
+		d.postDelayed(() -> forceKralCockpit(d), 600);
+		d.postDelayed(() -> forceKralCockpit(d), 1500);
 		return d;
 	}
 
@@ -143,7 +148,10 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 	public void onResume() {
 		super.onResume();
 		wakeKralBridge();
-		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
+		getActivityDelegate().onSuccess(d -> {
+			d.onActivityResume();
+			d.postDelayed(() -> forceKralCockpit(d), 150);
+		});
 	}
 
 	@Override
