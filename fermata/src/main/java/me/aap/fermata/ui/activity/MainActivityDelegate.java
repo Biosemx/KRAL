@@ -163,6 +163,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	private FutureSupplier<?> contentLoading;
 	private boolean barsHidden;
 	private boolean videoMode;
+	private boolean webFallbackFailed;
 	private int brightness = 255;
 	private SpeechListener speechListener;
 	private VoiceCommandHandler voiceCommandHandler;
@@ -231,6 +232,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private boolean showWebBrowserIfAvailable() {
+		if (webFallbackFailed) return false;
 		int webId = getWebBrowserFragmentId();
 		if (webId == ID_NULL) return false;
 		setActiveNavItemId(webId);
@@ -424,7 +426,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		if (AUTO && getAppActivity().isCarActivity()) {
 			getMediaServiceBinder().getMediaSessionCallback().onCarScreenShown();
 		}
-		if (isCarActivity()) {
+		if (isCarActivity() && !webFallbackFailed) {
 			post(() -> {
 				int webId = getWebBrowserFragmentId();
 				if ((webId != ID_NULL) && (getActiveFragmentId() != webId)) {
@@ -773,7 +775,53 @@ public class MainActivityDelegate extends ActivityDelegate
 			return new SubtitlesFragment();
 		}
 		ActivityFragment f = FermataApplication.get().getAddonManager().createFragment(id);
-		return (f != null) ? f : super.createFragment(id);
+		if (f != null) return f;
+
+		int webId = getWebBrowserFragmentId();
+		if ((webId != ID_NULL) && (id == webId)) {
+			ActivityFragment wf = createWebBrowserFallback();
+			if (wf != null) return wf;
+			webFallbackFailed = true;
+			return new FoldersFragment();
+		}
+		return super.createFragment(id);
+	}
+
+	@Nullable
+	private ActivityFragment createWebBrowserFallback() {
+		String reason = "AddonManager returned null";
+		try {
+			FermataAddon a = AddonManager.get().getAddon("me.aap.fermata.addon.web.WebBrowserAddon");
+			if (a instanceof FermataFragmentAddon fa) {
+				ActivityFragment wf = fa.createFragment();
+				if (wf != null) return wf;
+			}
+		} catch (Throwable err) {
+			reason = String.valueOf(err);
+			Log.e(err, "WebBrowserAddon lookup failed");
+		}
+		try {
+			Class<?> addonCls = Class.forName("me.aap.fermata.addon.web.WebBrowserAddon");
+			Object addonObj = addonCls.getDeclaredConstructor().newInstance();
+			if (addonObj instanceof FermataFragmentAddon fa) {
+				ActivityFragment wf = fa.createFragment();
+				if (wf != null) return wf;
+			}
+		} catch (Throwable err) {
+			reason = String.valueOf(err);
+			Log.e(err, "WebBrowserAddon direct init failed");
+		}
+		try {
+			Class<?> fragCls = Class.forName("me.aap.fermata.addon.web.WebBrowserFragment");
+			return (ActivityFragment) fragCls.getDeclaredConstructor().newInstance();
+		} catch (Throwable err) {
+			reason = String.valueOf(err);
+			Log.e(err, "WebBrowserFragment direct init failed");
+		}
+		String msg = "Web eklentisi açılamadı: " + reason;
+		Log.e(msg);
+		post(() -> showAlert(getContext(), msg));
+		return null;
 	}
 
 	@Nullable
