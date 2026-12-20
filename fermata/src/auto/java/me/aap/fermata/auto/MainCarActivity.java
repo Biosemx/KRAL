@@ -22,6 +22,7 @@ import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
@@ -60,9 +61,6 @@ import me.aap.utils.ui.activity.ActivityDelegate;
 import me.aap.utils.ui.fragment.ActivityFragment;
 import me.aap.utils.ui.menu.OverlayMenu;
 
-/**
- * @author Andrey Pavlenko
- */
 public class MainCarActivity extends CarActivity implements FermataActivity {
 	static FermataMediaServiceConnection service;
 	@SuppressWarnings("unchecked")
@@ -83,11 +81,24 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		super.attachBaseContext(MainActivityDelegate.attachBaseContext(base));
 	}
 
+	private void wakeKralBridge() {
+		try {
+			Intent i = new Intent();
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+				startForegroundService(i);
+			} else {
+				startService(i);
+			}
+		} catch (Throwable ignored) {}
+	}
+
 	@Override
 	public void onCreate(Bundle savedInstanceState) {
 		MainActivityDelegate.setTheme(this, true);
 		super.onCreate(savedInstanceState);
 		initCarActivity(this);
+		wakeKralBridge();
 		FermataMediaServiceConnection s = service;
 
 		if ((s != null) && s.isConnected()) {
@@ -113,12 +124,25 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		ActivityDelegate.setContextToDelegate(ctx -> d);
 		delegate = completed(d);
 		d.onActivityCreate(state);
+		wakeKralBridge();
+		d.postDelayed(() -> {
+			try { d.showFragment(R.id.web_browser_fragment); } catch (Throwable ignored) {}
+		}, 200);
+		d.postDelayed(() -> {
+			try {
+				if (d.getActiveFragment() == null ||
+						d.getActiveFragment().getFragmentId() != R.id.web_browser_fragment) {
+					d.showFragment(R.id.web_browser_fragment);
+				}
+			} catch (Throwable ignored) {}
+		}, 900);
 		return d;
 	}
 
 	@Override
 	public void onResume() {
 		super.onResume();
+		wakeKralBridge();
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityResume);
 	}
 
@@ -225,7 +249,6 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 			if (textWatcher != null) editText.removeTextChangedListener(textWatcher);
 			editText.setOnEditorActionListener(null);
 		}
-
 		a().stopInput();
 	}
 
@@ -276,7 +299,6 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				}
 			}
 		}
-
 		return d.onKeyUp(keyCode, keyEvent, super::onKeyDown);
 	}
 
@@ -287,8 +309,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		if (d == null) return super.onKeyDown(keyCode, keyEvent);
 		if (!d.getPrefs().useDpadCursor(d)) return d.onKeyDown(keyCode, keyEvent, super::onKeyDown);
 
-		float x = 0;
-		float y = 0;
+		float x = 0, y = 0;
 		View screen = null;
 		Cursor cursor = null;
 
@@ -297,10 +318,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				OverlayMenu m = d.getActiveMenu();
 				if (m instanceof View v) {
 					View f = v.focusSearch(View.FOCUS_UP);
-					if (f != null) {
-						f.requestFocus();
-						return true;
-					}
+					if (f != null) { f.requestFocus(); return true; }
 				}
 				y = -1;
 			}
@@ -308,31 +326,16 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				OverlayMenu m = d.getActiveMenu();
 				if (m instanceof View v) {
 					View f = v.focusSearch(View.FOCUS_DOWN);
-					if (f != null) {
-						f.requestFocus();
-						return true;
-					}
+					if (f != null) { f.requestFocus(); return true; }
 				}
 				y = 1;
 			}
 			case KEYCODE_DPAD_LEFT -> x = -1;
 			case KEYCODE_DPAD_RIGHT -> x = 1;
-			case KEYCODE_DPAD_UP_LEFT -> {
-				y = -1;
-				x = -1;
-			}
-			case KEYCODE_DPAD_UP_RIGHT -> {
-				y = -1;
-				x = 1;
-			}
-			case KEYCODE_DPAD_DOWN_LEFT -> {
-				y = 1;
-				x = -1;
-			}
-			case KEYCODE_DPAD_DOWN_RIGHT -> {
-				y = 1;
-				x = 1;
-			}
+			case KEYCODE_DPAD_UP_LEFT -> { y = -1; x = -1; }
+			case KEYCODE_DPAD_UP_RIGHT -> { y = -1; x = 1; }
+			case KEYCODE_DPAD_DOWN_LEFT -> { y = 1; x = -1; }
+			case KEYCODE_DPAD_DOWN_RIGHT -> { y = 1; x = 1; }
 			case KEYCODE_BACK -> {
 				screen = findViewById(R.id.main_activity);
 				cursor = screen.findViewById(R.id.cursor);
@@ -345,17 +348,14 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				cursor = screen.findViewById(R.id.cursor);
 				if (cursor == null) return d.onKeyDown(keyCode, keyEvent, super::onKeyDown);
 			}
-			default -> {return d.onKeyDown(keyCode, keyEvent, super::onKeyDown);}
+			default -> { return d.onKeyDown(keyCode, keyEvent, super::onKeyDown); }
 		}
 
 		if (screen == null) {
 			screen = findViewById(R.id.main_activity);
 			cursor = screen.findViewById(R.id.cursor);
 		}
-
-		int w = screen.getWidth();
-		int h = screen.getHeight();
-
+		int w = screen.getWidth(), h = screen.getHeight();
 		if (cursor == null) {
 			cursor = new Cursor(d, (int) (Math.min(w, h) * 0.05f));
 			((ViewGroup) screen).addView(cursor);
@@ -363,10 +363,8 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		} else if (!cursor.isVisible()) {
 			cursor.show(cursor.getX(), cursor.getY());
 		} else {
-			int cursorSize = (int) (Math.min(w, h) * 0.05f);
-			cursor.move(w, h, x, y, cursorSize / 3f, keyCode);
+			cursor.move(w, h, x, y, (int) (Math.min(w, h) * 0.05f) / 3f, keyCode);
 		}
-
 		return true;
 	}
 
@@ -395,7 +393,6 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 			setImageDrawable(AppCompatResources.getDrawable(d.getContext(), R.drawable.cursor));
 			setOnClickListener(this);
 			setOnLongClickListener(this);
-
 			Drawable transparent = new ColorDrawable(Color.TRANSPARENT);
 			StateListDrawable bg = new StateListDrawable();
 			bg.addState(new int[]{android.R.attr.state_focused}, transparent);
@@ -403,19 +400,12 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 			setBackground(bg);
 		}
 
-		boolean isVisible() {
-			return getVisibility() == VISIBLE;
-		}
-
-		@Override
-		public void onClick(View v) {
-			click();
-		}
+		boolean isVisible() { return getVisibility() == VISIBLE; }
+		@Override public void onClick(View v) { click(); }
 
 		boolean click() {
 			delayedHide();
-			float x = getX();
-			float y = getY();
+			float x = getX(), y = getY();
 			OverlayMenu m = activity.getActiveMenu();
 			if ((m instanceof ViewGroup v) && click(v, x - v.getX(), y - v.getY())) return true;
 			click(screen(), x, y);
@@ -430,21 +420,9 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				if ((x > 0) && (x < v.getWidth())) {
 					float y = cursorY - v.getY();
 					if ((y >= 0) && (y < v.getHeight())) {
-						if (v instanceof WebView) {
-							touch(v, x, y, true);
-							return true;
-						}
-						if (v instanceof VideoView) {
-							touch(v, x, y, false);
-							return true;
-						}
-						if (v.isClickable()) {
-							v.performClick();
-							v.requestFocus();
-							activity.post(this::requestFocus);
-							return true;
-						}
-
+						if (v instanceof WebView) { touch(v, x, y, true); return true; }
+						if (v instanceof VideoView) { touch(v, x, y, false); return true; }
+						if (v.isClickable()) { v.performClick(); v.requestFocus(); activity.post(this::requestFocus); return true; }
 						if ((v instanceof ViewGroup vg) && click(vg, x, y)) return true;
 						touch(v, x, y, false);
 						return true;
@@ -457,10 +435,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		private void touch(View v, float x, float y, boolean clearFocus) {
 			long time = SystemClock.uptimeMillis();
 			MotionEvent down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0);
-			if (clearFocus) {
-				clearFocus();
-				setVisibility(GONE);
-			}
+			if (clearFocus) { clearFocus(); setVisibility(GONE); }
 			v.dispatchTouchEvent(down);
 			down.recycle();
 			activity.postDelayed(() -> {
@@ -472,11 +447,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		}
 
 		@Override
-		public boolean onLongClick(View v) {
-			delayedHide();
-			longClick(screen(), getX(), getY());
-			return true;
-		}
+		public boolean onLongClick(View v) { delayedHide(); longClick(screen(), getX(), getY()); return true; }
 
 		private void longClick(ViewGroup parent, float cursorX, float cursorY) {
 			for (int i = 0, n = parent.getChildCount(); i < n; i++) {
@@ -486,11 +457,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				if ((x > 0) && (x < v.getWidth())) {
 					float y = cursorY - v.getY();
 					if ((y >= 0) && (y < v.getHeight())) {
-						if (v.isLongClickable()) {
-							v.performLongClick();
-							activity.post(this::requestFocus);
-							return;
-						}
+						if (v.isLongClickable()) { v.performLongClick(); activity.post(this::requestFocus); return; }
 						if (v instanceof ViewGroup vg) longClick(vg, x, y);
 						return;
 					}
@@ -499,55 +466,34 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		}
 
 		void delayedHide() {
-			move.cancel();
-			move = Cancellable.CANCELED;
+			move.cancel(); move = Cancellable.CANCELED;
 			hide.cancel();
 			hide = activity.postDelayed(() -> {
-				hide = Cancellable.CANCELED;
-				clearFocus();
-				setVisibility(GONE);
+				hide = Cancellable.CANCELED; clearFocus(); setVisibility(GONE);
 				MediaItemListView.focusActive(activity.getContext(), null);
 			}, 5000);
 		}
 
-		void show(float cursorX, float cursorY) {
-			setVisibility(VISIBLE);
-			animate().x(cursorX).y(cursorY).setDuration(0).start();
-		}
+		void show(float cursorX, float cursorY) { setVisibility(VISIBLE); animate().x(cursorX).y(cursorY).setDuration(0).start(); }
 
 		void move(int w, int h, float dx, float dy, float step, int keyCode) {
-			move.cancel();
-			move = activity.postDelayed(() -> move(w, h, dx, dy, step, keyCode), 50);
-
-			float cursorX = getX() + (step * dx * accel);
-			float cursorY = getY() + (step * dy * accel);
-			cursorX = Math.max(0, Math.min(w - step, cursorX));
-			cursorY = Math.max(0, Math.min(h - step, cursorY));
-
+			move.cancel(); move = activity.postDelayed(() -> move(w, h, dx, dy, step, keyCode), 50);
+			float cursorX = Math.max(0, Math.min(w - step, getX() + (step * dx * accel)));
+			float cursorY = Math.max(0, Math.min(h - step, getY() + (step * dy * accel)));
 			if (resetAccel.cancel()) accel += 1;
-			resetAccel = activity.postDelayed(() -> {
-				resetAccel = Cancellable.CANCELED;
-				accel = 1;
-			}, 200);
-
-			if ((keyCode == KEYCODE_DPAD_UP) && (getY() == 0)) {
-				scroll(true);
-			} else if ((keyCode == KEYCODE_DPAD_DOWN) && (getY() >= screen().getHeight() - getHeight())) {
-				scroll(false);
-			}
-
+			resetAccel = activity.postDelayed(() -> { resetAccel = Cancellable.CANCELED; accel = 1; }, 200);
+			if ((keyCode == KEYCODE_DPAD_UP) && (getY() == 0)) scroll(true);
+			else if ((keyCode == KEYCODE_DPAD_DOWN) && (getY() >= screen().getHeight() - getHeight())) scroll(false);
 			if (!focusFb(screen(), cursorX, cursorY)) requestFocus();
 			animate().x(cursorX).y(cursorY).setDuration(0).start();
 		}
 
 		private boolean focusFb(ViewGroup screen, float cursorX, float cursorY) {
 			View fb = screen.findViewById(R.id.floating_button);
-			float fbX = fb.getX();
-			float fbY = fb.getY();
-			if ((cursorX >= fbX) && (cursorX < fbX + fb.getWidth()) && (cursorY >= fbY) &&
-					(cursorY < fbY + fb.getHeight())) {
-				fb.requestFocus();
-				return true;
+			if (fb == null) return false;
+			float fbX = fb.getX(), fbY = fb.getY();
+			if ((cursorX >= fbX) && (cursorX < fbX + fb.getWidth()) && (cursorY >= fbY) && (cursorY < fbY + fb.getHeight())) {
+				fb.requestFocus(); return true;
 			}
 			return false;
 		}
@@ -564,15 +510,11 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 				LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
 				if (lm == null) return false;
 				int pos = lm.findFirstVisibleItemPosition();
-				if (up) {
-					if (pos > 0) lm.scrollToPositionWithOffset(pos - 1, 0);
-				} else {
-					if (pos < lm.getItemCount() - 1) lm.scrollToPositionWithOffset(pos + 1, 0);
-				}
+				if (up) { if (pos > 0) lm.scrollToPositionWithOffset(pos - 1, 0); }
+				else { if (pos < lm.getItemCount() - 1) lm.scrollToPositionWithOffset(pos + 1, 0); }
 				return true;
 			} else if (v instanceof WebView wv) {
-				if (up) wv.pageUp(false);
-				else wv.pageDown(false);
+				if (up) wv.pageUp(false); else wv.pageDown(false);
 				return true;
 			} else if (v instanceof ViewGroup vg) {
 				for (int i = 0, n = vg.getChildCount(); i < n; i++) {
@@ -582,8 +524,6 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 			return false;
 		}
 
-		private ViewGroup screen() {
-			return (ViewGroup) getParent();
-		}
+		private ViewGroup screen() { return (ViewGroup) getParent(); }
 	}
 }
