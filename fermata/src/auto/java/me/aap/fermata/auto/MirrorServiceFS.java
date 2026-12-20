@@ -55,6 +55,7 @@ import me.aap.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
 	private static final String KRAL_URL = "http://127.0.0.1:8765";
+	static SurfaceContainer sc;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private VirtualDisplay virtualDisplay;
 	private KralPresentation presentation;
@@ -88,12 +89,12 @@ public class MirrorServiceFS extends CarAppService {
 		}
 	}
 
-	private void attachSurface(@NonNull CarContext carCtx, @NonNull SurfaceContainer sc) {
-		Surface surface = sc.getSurface();
+	private void attachSurface(@NonNull CarContext carCtx, @NonNull SurfaceContainer container) {
+		Surface surface = container.getSurface();
 		if ((surface == null) || !surface.isValid()) return;
-		int w = sc.getWidth();
-		int h = sc.getHeight();
-		int dpi = (sc.getDpi() > 0) ? sc.getDpi() : 160;
+		int w = container.getWidth();
+		int h = container.getHeight();
+		int dpi = (container.getDpi() > 0) ? container.getDpi() : 160;
 		if ((w <= 0) || (h <= 0)) return;
 
 		mainHandler.post(() -> {
@@ -152,6 +153,7 @@ public class MirrorServiceFS extends CarAppService {
 
 	private void releaseAllSync() {
 		mainHandler.removeCallbacksAndMessages(null);
+		sc = null;
 		try {
 			if (presentation != null) {
 				presentation.destroyWeb();
@@ -224,15 +226,17 @@ public class MirrorServiceFS extends CarAppService {
 		}
 
 		@Override
-		public void onSurfaceAvailable(@NonNull SurfaceContainer sc) {
-			if (sc.getSurface() == null) return;
-			scrollStartX = sc.getWidth() / 2f;
-			scrollStartY = sc.getHeight() / 2f;
-			attachSurface(getCarContext(), sc);
+		public void onSurfaceAvailable(@NonNull SurfaceContainer container) {
+			if (container.getSurface() == null) return;
+			MirrorServiceFS.sc = container;
+			scrollStartX = container.getWidth() / 2f;
+			scrollStartY = container.getHeight() / 2f;
+			attachSurface(getCarContext(), container);
 		}
 
 		@Override
-		public void onSurfaceDestroyed(@NonNull SurfaceContainer sc) {
+		public void onSurfaceDestroyed(@NonNull SurfaceContainer container) {
+			MirrorServiceFS.sc = null;
 			scrolling = false;
 			mainHandler.removeCallbacks(scrollUpTask);
 			detachSurface();
