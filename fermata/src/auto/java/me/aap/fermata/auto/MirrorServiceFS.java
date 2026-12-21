@@ -500,7 +500,13 @@ public class MirrorServiceFS extends CarAppService {
 
 		void goHome() {
 			exitCustomView();
-			if (webView != null) webView.loadUrl(KRAL_URL);
+			if (webView == null) return;
+			String cur = webView.getUrl();
+			if ((cur != null) && cur.startsWith(KRAL_URL)) {
+				webView.evaluateJavascript("if(typeof window.kralGoHomeFromHost==='function')window.kralGoHomeFromHost();", null);
+			} else {
+				webView.loadUrl(KRAL_URL);
+			}
 		}
 
 		void goBack() {
