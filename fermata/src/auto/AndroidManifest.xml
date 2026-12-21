@@ -30,7 +30,8 @@
 
     <application
         android:icon="@drawable/kral_logo"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        tools:replace="android:icon">
 
         <provider
             android:name="ai.onnxruntime.TelemetryInitializer"
