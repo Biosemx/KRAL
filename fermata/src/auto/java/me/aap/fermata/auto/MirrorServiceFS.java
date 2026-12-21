@@ -306,17 +306,9 @@ public class MirrorServiceFS extends CarAppService {
 					}))
 					.build();
 
-			Action backButton = new Action.Builder()
-					.setIcon(new CarIcon.Builder(createWithResource(getCarContext(), R.drawable.back)).build())
-					.setOnClickListener(() -> mainHandler.post(() -> {
-						if (presentation != null) presentation.goBack();
-					}))
-					.build();
-
 			return new NavigationTemplate.Builder()
 					.setActionStrip(new ActionStrip.Builder()
 							.addAction(homeButton)
-							.addAction(backButton)
 							.build())
 					.setMapActionStrip(new ActionStrip.Builder()
 							.addAction(Action.PAN)
