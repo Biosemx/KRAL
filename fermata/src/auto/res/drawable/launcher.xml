@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Temiz beyaz yuvarlak zemin -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="1.2"
+        android:pathData="M54,4 A50,50 0 1,1 53.99,4 Z" />
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.08"
+        android:scaleY="1.08">
+
+        <!-- Kırmızı Hyundai Getz spoiler + tavan + ön cam + kaput + ön burun -->
+        <path
+            android:fillColor="#E02418"
+            android:pathData="M18.2,35.4 C24.5,33.4 31.5,32.6 40.0,32.9 C46.0,33.1 50.2,34.3 55.2,37.0 L75.5,48.0 C81.2,51.2 85.8,54.8 88.2,58.6 C90.0,61.6 90.2,65.2 88.6,67.8 C87.2,69.8 84.4,70.6 80.5,70.6 C79.0,70.6 79.0,68.4 80.5,68.4 C83.6,68.4 85.6,67.8 86.5,66.4 C87.7,64.6 87.5,61.9 86.0,59.4 C83.8,56.0 79.6,52.8 74.2,49.8 L54.0,38.9 C49.4,36.4 45.4,35.3 39.8,35.1 C33.8,34.9 28.4,35.5 24.4,37.0 L21.4,43.2 C20.8,44.4 19.2,43.8 19.4,42.5 L20.0,37.2 L18.2,37.2 Z" />
+
+        <!-- Sol arka bagaj kapağı + arka tampon -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#E02418"
+            android:strokeWidth="2.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M21.0,42.8 C21.8,45.8 20.6,48.6 18.8,52.0 C17.2,55.2 16.5,59.5 17.0,63.8 C17.4,67.2 19.8,69.6 24.0,70.4" />
+
+        <!-- Arka stop detayı -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#E02418"
+            android:strokeWidth="1.9"
+            android:strokeLineJoin="round"
+            android:pathData="M20.2,48.2 C23.2,48.8 24.2,50.8 22.8,53.2 C21.0,53.8 19.2,53.4 18.6,52.2" />
+
+        <!-- Ön far (Getz badem far) -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#E02418"
+            android:strokeWidth="2.1"
+            android:strokeLineJoin="round"
+            android:pathData="M74.4,50.6 C80.2,51.2 84.4,53.8 86.6,57.4 C82.2,58.4 77.6,56.6 74.6,53.4 C73.8,52.4 73.7,51.2 74.4,50.6 Z" />
+
+        <!-- Ön panjur çizgileri -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#E02418"
+            android:strokeWidth="2.0"
+            android:strokeLineCap="round"
+            android:pathData="M81.2,61.2 L87.8,61.8 M80.4,64.8 L87.0,65.2" />
+
+        <!-- Kalın İtalik Siyah "KRAL" -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#111318"
+            android:strokeWidth="3.0"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M27.5,68.0 L31.0,54.0 M37.8,54.0 L29.5,61.2 L35.0,68.0 M39.8,68.0 L43.3,54.0 L48.2,54.0 C51.2,54.0 52.0,55.8 51.4,57.8 C50.8,59.8 49.0,61.1 46.0,61.1 L41.6,61.1 M45.8,61.1 L48.8,68.0 M54.0,68.0 L61.2,54.0 L64.0,68.0 M56.4,63.2 L63.0,63.2 M72.0,54.0 L68.6,68.0 L75.6,68.0" />
+    </group>
+</vector>
