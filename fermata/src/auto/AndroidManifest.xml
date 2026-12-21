@@ -29,7 +29,7 @@
     </queries>
 
     <application
-        android:icon="@drawable/launcher"
+        android:icon="@drawable/kral_logo"
         android:usesCleartextTraffic="true">
 
         <provider
@@ -85,7 +85,7 @@
             android:name="me.aap.fermata.auto.MirrorServiceFS"
             android:enabled="true"
             android:exported="true"
-            android:icon="@drawable/launcher"
+            android:icon="@drawable/kral_logo"
             android:label="KRAL Tam Ekran"
             tools:ignore="ExportedService">
             <intent-filter>
