@@ -1,6 +1,8 @@
 ext {
-    VERSION_CODE = libs.versions.appVersionCode.get().toInteger()
-    VERSION_NAME = libs.versions.appVersionName.get()
+    def baseVc = libs.versions.appVersionCode.get().toInteger()
+    def ciRun = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+    VERSION_CODE = project.hasProperty('APP_VERSION_CODE') ? project.property('APP_VERSION_CODE').toInteger() : (baseVc + ciRun)
+    VERSION_NAME = project.hasProperty('APP_VERSION_NAME') ? project.property('APP_VERSION_NAME') : (ciRun > 0 ? "${libs.versions.appVersionName.get()}-kral.${ciRun}" : libs.versions.appVersionName.get())
     SDK_MIN_VERSION = libs.versions.sdkMin.get().toInteger()
     SDK_TARGET_VERSION = libs.versions.sdkTarget.get().toInteger()
     SDK_COMPILE_VERSION = libs.versions.sdkCompile.get().toInteger()

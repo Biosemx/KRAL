@@ -23,26 +23,53 @@ jobs:
       - name: Gradle Kur
         uses: gradle/actions/setup-gradle@v4
 
-      - name: İmzalama anahtarı ve local.properties oluştur
+      - name: Kalıcı imzalama anahtarı ve local.properties hazırla
+        env:
+          KRAL_KEYSTORE_B64: ${{ secrets.KRAL_KEYSTORE_B64 }}
+          KRAL_STORE_PASS: ${{ secrets.KRAL_STORE_PASS }}
+          KRAL_KEY_ALIAS: ${{ secrets.KRAL_KEY_ALIAS }}
+          KRAL_KEY_PASS: ${{ secrets.KRAL_KEY_PASS }}
         run: |
-          keytool -genkeypair -v \
-            -keystore "$GITHUB_WORKSPACE/kral.jks" \
-            -alias kral \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass kral123456 -keypass kral123456 \
-            -dname "CN=KRAL,O=Otokokpit,C=TR"
+          KS_PATH="${RUNNER_TEMP}/kral.jks"
+          if [ -n "$KRAL_KEYSTORE_B64" ]; then
+            printf '%s' "$KRAL_KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            STORE_PASS="$KRAL_STORE_PASS"
+            KEY_ALIAS="$KRAL_KEY_ALIAS"
+            KEY_PASS="$KRAL_KEY_PASS"
+            echo "Kalıcı KRAL Tam Ekran imza anahtarı hazırlandı."
+          else
+            echo "UYARI: KRAL_KEYSTORE_B64 tanımlı değil, geçici anahtar oluşturuluyor."
+            STORE_PASS="kral123456"
+            KEY_ALIAS="kral"
+            KEY_PASS="kral123456"
+            keytool -genkeypair -noprompt \
+              -keystore "$KS_PATH" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=KRAL Tam Ekran,O=Otokokpit,C=TR"
+          fi
 
           cat <<EOF > "$GITHUB_WORKSPACE/local.properties"
-          storeFile=$GITHUB_WORKSPACE/kral.jks
-          storePassword=kral123456
-          keyAlias=kral
-          keyPassword=kral123456
+          storeFile=$KS_PATH
+          storePassword=$STORE_PASS
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASS
           enableGoogleServices=false
           abiFilters=arm64-v8a
           EOF
 
       - name: KRAL Tam Ekran Universal APK Derle (Web ve tüm eklentiler dahil)
+        env:
+          KRAL_STORE_PASS: ${{ secrets.KRAL_STORE_PASS }}
+          KRAL_KEY_ALIAS: ${{ secrets.KRAL_KEY_ALIAS }}
+          KRAL_KEY_PASS: ${{ secrets.KRAL_KEY_PASS }}
         run: |
+          KS_PATH="${RUNNER_TEMP}/kral.jks"
+          STORE_PASS="${KRAL_STORE_PASS:-kral123456}"
+          KEY_ALIAS="${KRAL_KEY_ALIAS:-kral}"
+          KEY_PASS="${KRAL_KEY_PASS:-kral123456}"
+
           chmod +x ./gradlew
           ./gradlew :fermata:bundleAutoRelease \
             -PAPP_ID_SFX=.kral \
@@ -60,15 +87,19 @@ jobs:
             --bundle="$AAB_FILE" \
             --output="$GITHUB_WORKSPACE/kral.apks" \
             --mode=universal \
-            --ks="$GITHUB_WORKSPACE/kral.jks" \
-            --ks-pass=pass:kral123456 \
-            --ks-key-alias=kral \
-            --key-pass=pass:kral123456
+            --ks="$KS_PATH" \
+            --ks-pass="pass:$STORE_PASS" \
+            --ks-key-alias="$KEY_ALIAS" \
+            --key-pass="pass:$KEY_PASS"
 
           mkdir -p "$GITHUB_WORKSPACE/out"
           unzip -o "$GITHUB_WORKSPACE/kral.apks" universal.apk -d "$GITHUB_WORKSPACE/out"
           mv "$GITHUB_WORKSPACE/out/universal.apk" "$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk"
           ls -lh "$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk"
+
+      - name: APK İmzasını Doğrula
+        run: |
+          keytool -printcert -jarfile "$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk" | grep -E "Owner:|SHA256:" || true
 
       - name: APK Yükle
         uses: actions/upload-artifact@v4
