@@ -50,11 +50,22 @@ import androidx.car.app.model.Template;
 import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.car.app.validation.HostValidator;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+
 import me.aap.fermata.R;
 import me.aap.utils.log.Log;
 
 public class MirrorServiceFS extends CarAppService {
-	private static final String KRAL_URL = "http://127.0.0.1:8765";
+	private static final String KRAL_BASE = "http://127.0.0.1:8765";
+	private static final String KRAL_URL = "http://127.0.0.1:8765/?client=aa";
 	static SurfaceContainer sc;
 	private final Handler mainHandler = new Handler(Looper.getMainLooper());
 	private VirtualDisplay virtualDisplay;
@@ -323,6 +334,11 @@ public class MirrorServiceFS extends CarAppService {
 		private WebView webView;
 		private View customView;
 		private WebChromeClient.CustomViewCallback customViewCallback;
+		private volatile String currentWebUrl = KRAL_URL;
+		private volatile boolean pendingAutoPlay = false;
+		private volatile boolean syncAlive = false;
+		private Thread syncThread;
+		private long lastHostSyncSeq = -1L;
 
 		KralPresentation(Context outerContext, Display display) {
 			super(outerContext, display);
@@ -391,9 +407,22 @@ public class MirrorServiceFS extends CarAppService {
 
 			webView.setWebViewClient(new WebViewClient() {
 				@Override
+				public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+					super.doUpdateVisitedHistory(view, url, isReload);
+					if ((url != null) && !url.isEmpty()) currentWebUrl = url;
+				}
+
+				@Override
 				public void onPageFinished(WebView view, String url) {
 					retryCount = 0;
+					if ((url != null) && !url.isEmpty()) currentWebUrl = url;
 					injectAaPerfCss(view);
+					boolean isYtPlayable = (url != null) && (url.contains("youtube.com/watch") ||
+							url.contains("youtube.com/shorts/") || url.contains("youtube.com/live/"));
+					if ((pendingAutoPlay || isYtPlayable) && (url != null) && !url.startsWith(KRAL_BASE)) {
+						pendingAutoPlay = false;
+						injectAutoPlayExternal(view);
+					}
 					try {
 						CookieManager.getInstance().flush();
 					} catch (Throwable ignored) {
@@ -405,11 +434,11 @@ public class MirrorServiceFS extends CarAppService {
 																		WebResourceError error) {
 					if ((request != null) && request.isForMainFrame()) {
 						String reqUrl = (request.getUrl() != null) ? request.getUrl().toString() : "";
-						if (reqUrl.startsWith(KRAL_URL) && (retryCount < 8)) {
+						if (reqUrl.startsWith(KRAL_BASE) && (retryCount < 8)) {
 							retryCount++;
 							wakeKralBridge();
 							mainHandler.postDelayed(() -> {
-								if (webView != null) webView.loadUrl(KRAL_URL);
+								if (webView != null) loadUrlSafe(KRAL_URL);
 							}, 1200L);
 						}
 					}
@@ -441,7 +470,112 @@ public class MirrorServiceFS extends CarAppService {
 			setContentView(root, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 
 			wakeKralBridge();
-			webView.loadUrl(KRAL_URL);
+			loadUrlSafe(KRAL_URL);
+			startSyncPoller();
+		}
+
+		private void loadUrlSafe(String url) {
+			if ((webView == null) || (url == null) || url.isEmpty()) return;
+			currentWebUrl = url;
+			webView.loadUrl(url);
+		}
+
+		private void injectAutoPlayExternal(WebView view) {
+			if (view == null) return;
+			String js = "(function(){function go(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.muted=false;if(m.paused)m.play().catch(function(){});}catch(e){}});var ub=document.querySelector('.ytp-unmute,.ytm-unmute-button,button[aria-label*=\"Unmute\"],button[aria-label*=\"Sesi aç\"]');if(ub)ub.click();var pb=document.querySelector('.ytp-large-play-button,button[aria-label=\"Play\"],button[aria-label=\"Oynat\"]');if(pb&&document.querySelector('video')?.paused)pb.click();}catch(e){}}setTimeout(go,650);setTimeout(go,1700);setTimeout(go,3000);})();";
+			try {
+				view.evaluateJavascript(js, null);
+			} catch (Throwable ignored) {
+			}
+		}
+
+		private void startSyncPoller() {
+			stopSyncPoller();
+			syncAlive = true;
+			syncThread = new Thread(() -> {
+				while (syncAlive) {
+					try {
+						String curUrl = currentWebUrl != null ? currentWebUrl : KRAL_URL;
+						String encUrl = URLEncoder.encode(curUrl, "UTF-8");
+						String pollUrl = KRAL_BASE + "/api/sync/poll?client=aa&since=" + lastHostSyncSeq + "&url=" + encUrl;
+						HttpURLConnection conn = (HttpURLConnection) new URL(pollUrl).openConnection();
+						conn.setConnectTimeout(1200);
+						conn.setReadTimeout(1500);
+						conn.setRequestMethod("GET");
+						if (conn.getResponseCode() == 200) {
+							StringBuilder sb = new StringBuilder();
+							try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+								String line;
+								while ((line = br.readLine()) != null) sb.append(line);
+							}
+							JSONObject res = new JSONObject(sb.toString());
+							long latestSeq = res.optLong("seq", lastHostSyncSeq);
+							if (lastHostSyncSeq < 0L) {
+								lastHostSyncSeq = latestSeq;
+							} else {
+								JSONArray events = res.optJSONArray("events");
+								boolean onCockpit = curUrl.startsWith(KRAL_BASE);
+								if (events != null && events.length() > 0 && !onCockpit) {
+									for (int i = 0; i < events.length(); i++) {
+										JSONObject ev = events.optJSONObject(i);
+										if (ev == null) continue;
+										long evSeq = ev.optLong("seq", 0L);
+										if (evSeq > lastHostSyncSeq) lastHostSyncSeq = evSeq;
+										String kind = ev.optString("kind", "");
+										JSONObject payload = ev.optJSONObject("payload");
+										if ("ext_url".equals(kind) && payload != null) {
+											String targetUrl = payload.optString("url", "");
+											boolean autoPlay = payload.optBoolean("autoPlay", true);
+											if (!targetUrl.isEmpty() && !targetUrl.equals(curUrl)) {
+												mainHandler.post(() -> {
+													exitCustomView();
+													pendingAutoPlay = autoPlay;
+													loadUrlSafe(targetUrl);
+												});
+											}
+										} else if ("return_cockpit".equals(kind)) {
+											mainHandler.post(() -> {
+												exitCustomView();
+												loadUrlSafe(KRAL_URL);
+											});
+										} else if ("tv_play".equals(kind) || "yt_play".equals(kind) ||
+												"local_video".equals(kind) || "obd_cmd".equals(kind) ||
+												"media_stop".equals(kind)) {
+											final long replayId = evSeq;
+											mainHandler.post(() -> {
+												exitCustomView();
+												loadUrlSafe(KRAL_URL + "&replay=" + replayId);
+											});
+											break;
+										}
+									}
+								}
+								if (latestSeq > lastHostSyncSeq) lastHostSyncSeq = latestSeq;
+							}
+						}
+						conn.disconnect();
+					} catch (Throwable ignored) {
+					}
+					try {
+						Thread.sleep(900L);
+					} catch (InterruptedException e) {
+						break;
+					}
+				}
+			}, "KralAaSyncPoller");
+			syncThread.setDaemon(true);
+			syncThread.start();
+		}
+
+		private void stopSyncPoller() {
+			syncAlive = false;
+			if (syncThread != null) {
+				try {
+					syncThread.interrupt();
+				} catch (Throwable ignored) {
+				}
+				syncThread = null;
+			}
 		}
 
 		private void exitCustomView() {
@@ -490,8 +624,9 @@ public class MirrorServiceFS extends CarAppService {
 				String u = webView.getUrl();
 				if ((u == null) || u.isEmpty() || u.startsWith("chrome-error")) {
 					wakeKralBridge();
-					webView.loadUrl(KRAL_URL);
+					loadUrlSafe(KRAL_URL);
 				} else {
+					currentWebUrl = u;
 					injectAaPerfCss(webView);
 				}
 			} catch (Throwable ignored) {
@@ -502,10 +637,10 @@ public class MirrorServiceFS extends CarAppService {
 			exitCustomView();
 			if (webView == null) return;
 			String cur = webView.getUrl();
-			if ((cur != null) && cur.startsWith(KRAL_URL)) {
+			if ((cur != null) && cur.startsWith(KRAL_BASE)) {
 				webView.evaluateJavascript("if(typeof window.kralGoHomeFromHost==='function')window.kralGoHomeFromHost();", null);
 			} else {
-				webView.loadUrl(KRAL_URL);
+				loadUrlSafe(KRAL_URL);
 			}
 		}
 
@@ -516,7 +651,7 @@ public class MirrorServiceFS extends CarAppService {
 			}
 			if (webView == null) return;
 			String cur = webView.getUrl();
-			if ((cur != null) && cur.startsWith(KRAL_URL)) {
+			if ((cur != null) && cur.startsWith(KRAL_BASE)) {
 				webView.evaluateJavascript(
 						"(function(){return (typeof window.kokpitBack==='function' && window.kokpitBack())?'1':'0';})()",
 						res -> {
@@ -528,11 +663,12 @@ public class MirrorServiceFS extends CarAppService {
 			} else if (webView.canGoBack()) {
 				webView.goBack();
 			} else {
-				webView.loadUrl(KRAL_URL);
+				loadUrlSafe(KRAL_URL);
 			}
 		}
 
 		void destroyWeb() {
+			stopSyncPoller();
 			exitCustomView();
 			if (webView != null) {
 				try {
