@@ -241,6 +241,13 @@ public class MainActivityDelegate extends ActivityDelegate
 		return true;
 	}
 
+	public boolean isKralFullScreen() {
+		if (isCarActivity()) return true;
+		if (!AUTO) return false;
+		int webId = getWebBrowserFragmentId();
+		return (webId != ID_NULL) && (getActiveFragmentId() == webId);
+	}
+
 	@Override
 	public void onActivityCreate(@Nullable Bundle state) {
 		super.onActivityCreate(state);
@@ -435,6 +442,11 @@ public class MainActivityDelegate extends ActivityDelegate
 				}
 				setBarsHidden(true);
 			});
+		} else if (AUTO && isKralFullScreen()) {
+			post(() -> {
+				setBarsHidden(true);
+				setSystemUiVisibility();
+			});
 		}
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
@@ -545,6 +557,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public boolean isFullScreen() {
+		if (AUTO && !isCarActivity() && isKralFullScreen()) return true;
 		if (videoMode || getPrefs().getFullscreenPref(this)) {
 			if (isCarActivityNotMirror()) {
 				FermataServiceUiBinder b = getMediaServiceBinder();
@@ -631,14 +644,15 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	public void setBarsHidden(boolean barsHidden) {
 		App.get().getHandler().post(() -> {
-			boolean hide = barsHidden || isCarActivity();
+			boolean kralFs = isKralFullScreen();
+			boolean hide = barsHidden || kralFs;
 			this.barsHidden = hide;
 			int visibility = hide ? GONE : VISIBLE;
 			ToolBarView tb = getToolBar();
 			if (tb != null) tb.setVisibility(visibility);
 			NavBarView nb = getNavBar();
 			if (nb != null) nb.setVisibility(visibility);
-			if (isCarActivity() && (floatingButton != null)) floatingButton.setVisibility(GONE);
+			if (kralFs && (floatingButton != null)) floatingButton.setVisibility(GONE);
 		});
 	}
 
@@ -757,7 +771,20 @@ public class MainActivityDelegate extends ActivityDelegate
 	public ActivityFragment showFragment(int id, Object input) {
 		BodyLayout b = getBody();
 		if (b != null && b.isVideoMode()) b.setMode(BodyLayout.Mode.BOTH);
-		return super.showFragment(id, input);
+		ActivityFragment f = super.showFragment(id, input);
+		if (AUTO && !isCarActivity() && (f != null)) {
+			boolean kralFs = isKralFullScreen();
+			setBarsHidden(kralFs);
+			setSystemUiVisibility();
+			if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM) {
+				View mainView = getAppActivity().findViewById(R.id.main_activity);
+				if (mainView != null) {
+					if (kralFs) mainView.setPadding(0, 0, 0, 0);
+					else if (toolBar != null) ViewCompat.requestApplyInsets(toolBar);
+				}
+			}
+		}
+		return f;
 	}
 
 	protected ActivityFragment createFragment(int id) {
@@ -1105,11 +1132,16 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !a.isCarActivity()) {
 			ViewCompat.setOnApplyWindowInsetsListener(toolBar, (v, insets) -> {
-				var bars = insets.getInsets(
-						WindowInsetsCompat.Type.systemBars()
-				);
-				a.findViewById(R.id.main_activity).setPadding(bars.left, bars.top, bars.right,
-						bars.bottom);
+				View mainView = a.findViewById(R.id.main_activity);
+				if (isKralFullScreen()) {
+					mainView.setPadding(0, 0, 0, 0);
+				} else {
+					var bars = insets.getInsets(
+							WindowInsetsCompat.Type.systemBars()
+					);
+					mainView.setPadding(bars.left, bars.top, bars.right,
+							bars.bottom);
+				}
 				return WindowInsetsCompat.CONSUMED;
 			});
 		}

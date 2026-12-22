@@ -224,7 +224,7 @@ public class ControlPanelView extends ConstraintLayout
 		} else {
 			mask &= ~MASK_VISIBLE;
 			super.setVisibility(GONE);
-			a.getFloatingButton().setVisibility(VISIBLE);
+			a.getFloatingButton().setVisibility(a.isKralFullScreen() ? GONE : VISIBLE);
 
 			if (a.isBarsHidden()) {
 				a.setBarsHidden(false);
@@ -266,7 +266,7 @@ public class ControlPanelView extends ConstraintLayout
 		MainActivityDelegate a = getActivity();
 		hideTimer = null;
 		mask &= ~MASK_VIDEO_MODE;
-		a.getFloatingButton().setVisibility(VISIBLE);
+		a.getFloatingButton().setVisibility(a.isKralFullScreen() ? GONE : VISIBLE);
 
 		if ((mask & MASK_VISIBLE) == 0) {
 			super.setVisibility(GONE);
