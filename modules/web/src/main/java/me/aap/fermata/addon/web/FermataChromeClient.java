@@ -42,16 +42,26 @@ import me.aap.utils.ui.view.FloatingButton;
  * @author Andrey Pavlenko
  */
 public class FermataChromeClient extends WebChromeClient {
+	public interface FullScreenHost {
+		void onFullScreenChanged(boolean fullScreen);
+		void onFullScreenTouch(MotionEvent event);
+	}
+
 	private final FermataWebView web;
 	private final ViewGroup fullScreenView;
 	private View customView;
 	private CustomViewCallback customViewCallback;
 	private Promise<Void> fullScreenReq;
 	private long touchStamp;
+	private FullScreenHost fullScreenHost;
 
 	public FermataChromeClient(FermataWebView web, ViewGroup fullScreenView) {
 		this.web = web;
 		this.fullScreenView = fullScreenView;
+	}
+
+	public void setFullScreenHost(FullScreenHost host) {
+		this.fullScreenHost = host;
 	}
 
 	public FermataWebView getWebView() {
@@ -122,6 +132,7 @@ public class FermataChromeClient extends WebChromeClient {
 		addCustomView(view);
 		MainActivityDelegate a = MainActivityDelegate.get(view.getContext());
 		setFullScreen(a, true);
+		if (fullScreenHost != null) fullScreenHost.onFullScreenChanged(true);
 
 		if (fullScreenReq != null) {
 			Promise<Void> req = fullScreenReq;
@@ -140,6 +151,7 @@ public class FermataChromeClient extends WebChromeClient {
 		removeCustomView(customView);
 		getWebView().setVisibility(VISIBLE);
 		setFullScreen(a, false);
+		if (fullScreenHost != null) fullScreenHost.onFullScreenChanged(false);
 		customViewCallback.onCustomViewHidden();
 		customView = null;
 		customViewCallback = null;
@@ -220,7 +232,9 @@ public class FermataChromeClient extends WebChromeClient {
 	}
 
 	protected boolean onTouchEvent(View v, MotionEvent event) {
-		if (!isFullScreen() || (event.getAction() != ACTION_DOWN)) return false;
+		if (!isFullScreen()) return false;
+		if (fullScreenHost != null) fullScreenHost.onFullScreenTouch(event);
+		if (event.getAction() != ACTION_DOWN) return false;
 
 		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
 		if (a.isKralFullScreen()) return false;

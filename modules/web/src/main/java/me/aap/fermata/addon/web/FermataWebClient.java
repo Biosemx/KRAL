@@ -24,7 +24,16 @@ import me.aap.utils.log.Log;
  * @author Andrey Pavlenko
  */
 public class FermataWebClient extends WebViewClientCompat {
+	public interface UrlListener {
+		void onUrlEvent(String url, boolean finished);
+	}
+
 	BooleanConsumer loading;
+	private UrlListener urlListener;
+
+	public void setUrlListener(UrlListener listener) {
+		this.urlListener = listener;
+	}
 
 	@Override
 	public void onPageStarted(WebView view, String url, Bitmap favicon) {
@@ -35,6 +44,7 @@ public class FermataWebClient extends WebViewClientCompat {
 					.onSuccess(a -> a.setContentLoading(new Promise<>()));
 		}
 		super.onPageStarted(view, url, favicon);
+		if (urlListener != null) urlListener.onUrlEvent(url, false);
 	}
 
 	@Override
@@ -52,6 +62,7 @@ public class FermataWebClient extends WebViewClientCompat {
 		super.onPageFinished(view, url);
 		((FermataWebView) view).hideKeyboard();
 		v.pageLoaded(url);
+		if (urlListener != null) urlListener.onUrlEvent(url, true);
 		f.onSuccess(a -> a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED));
 	}
 
@@ -59,12 +70,13 @@ public class FermataWebClient extends WebViewClientCompat {
 	public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
 		super.doUpdateVisitedHistory(view, url, isReload);
 		((FermataWebView) view).urlChanged(url);
+		if (urlListener != null) urlListener.onUrlEvent(url, true);
 	}
 
 	@Override
 	public boolean shouldOverrideUrlLoading(@NonNull WebView view,
 																					@NonNull WebResourceRequest request) {
-		if (isYoutubeUri(request.getUrl())) {
+		if (!me.aap.fermata.BuildConfig.AUTO && isYoutubeUri(request.getUrl())) {
 			try {
 				MainActivityDelegate a =
 						MainActivityDelegate.getActivityDelegate(view.getContext()).peek();

@@ -7,20 +7,39 @@ import static me.aap.fermata.util.Utils.dynCtx;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.GestureDetector;
+import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.res.ResourcesCompat;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -49,6 +68,252 @@ public class WebBrowserFragment extends MainActivityFragment
 		implements OverlayMenu.SelectionHandler, MainActivityListener {
 	private static final String KRAL_URL = "http://127.0.0.1:8765";
 	private boolean fullScreenOnResume;
+	private final Handler kralHandler = new Handler(Looper.getMainLooper());
+	private View kralHomeBtn;
+	private FermataWebView kralWebView;
+	private FermataChromeClient kralChromeClient;
+	private boolean kralFullscreen;
+	private boolean kralDestroyed;
+	private String kralCurUrl = KRAL_URL;
+	private long kralSyncSeq = -1L;
+	private boolean kralSyncBusy;
+	private GestureDetector kralFsDetector;
+	private final Runnable kralHomeHideTask = () -> {
+		if (kralFullscreen && kralHomeBtn != null) {
+			kralHomeBtn.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+				if (kralFullscreen && kralHomeBtn != null) kralHomeBtn.setVisibility(View.GONE);
+				if (kralHomeBtn != null) kralHomeBtn.setAlpha(1f);
+			}).start();
+		}
+	};
+	private final Runnable kralSyncTask = new Runnable() {
+		@Override
+		public void run() {
+			if (kralDestroyed || !BuildConfig.AUTO) return;
+			if (!isKralLocalUrl(kralCurUrl)) {
+				pollBridgeSyncAsync();
+			} else {
+				kralSyncSeq = -1L;
+			}
+			kralHandler.postDelayed(this, 1200L);
+		}
+	};
+
+	private static boolean isKralLocalUrl(String url) {
+		if (url == null || url.isEmpty() || "about:blank".equals(url)) return true;
+		String low = url.toLowerCase();
+		return low.startsWith("http://127.0.0.1:8765") || low.startsWith("https://127.0.0.1:8765");
+	}
+
+	private static final class KralHomeCircleView extends View {
+		private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final Path housePath = new Path();
+
+		KralHomeCircleView(Context ctx) {
+			super(ctx);
+			strokePaint.setColor(Color.parseColor("#FEF3C7"));
+			strokePaint.setStyle(Paint.Style.STROKE);
+			strokePaint.setStrokeCap(Paint.Cap.ROUND);
+			strokePaint.setStrokeJoin(Paint.Join.ROUND);
+		}
+
+		@Override
+		protected void onDraw(Canvas canvas) {
+			super.onDraw(canvas);
+			float d = getResources().getDisplayMetrics().density;
+			float iconSize = 22f * d;
+			float ox = (getWidth() - iconSize) / 2f;
+			float oy = (getHeight() - iconSize) / 2f;
+			float s = iconSize / 24f;
+			strokePaint.setStrokeWidth(2.2f * s);
+			housePath.reset();
+			housePath.moveTo(ox + 3f * s, oy + 10.5f * s);
+			housePath.lineTo(ox + 12f * s, oy + 3f * s);
+			housePath.lineTo(ox + 21f * s, oy + 10.5f * s);
+			housePath.moveTo(ox + 5f * s, oy + 9.5f * s);
+			housePath.lineTo(ox + 5f * s, oy + 20f * s);
+			housePath.quadTo(ox + 5f * s, oy + 21f * s, ox + 6f * s, oy + 21f * s);
+			housePath.lineTo(ox + 10.5f * s, oy + 21f * s);
+			housePath.lineTo(ox + 10.5f * s, oy + 15f * s);
+			housePath.lineTo(ox + 13.5f * s, oy + 15f * s);
+			housePath.lineTo(ox + 13.5f * s, oy + 21f * s);
+			housePath.lineTo(ox + 18f * s, oy + 21f * s);
+			housePath.quadTo(ox + 19f * s, oy + 21f * s, ox + 19f * s, oy + 20f * s);
+			housePath.lineTo(ox + 19f * s, oy + 9.5f * s);
+			canvas.drawPath(housePath, strokePaint);
+		}
+	}
+
+	private final class KralJsBridge {
+		@JavascriptInterface
+		public void onWebFullscreen(boolean isFs) {
+			kralHandler.post(() -> updateKralFullscreen(isFs));
+		}
+
+		@JavascriptInterface
+		public void exitFullscreen() {
+			kralHandler.post(WebBrowserFragment.this::exitKralFullscreen);
+		}
+
+		@JavascriptInterface
+		public void onUserTap() {
+			kralHandler.post(() -> {
+				if (kralFullscreen) showKralHomeTemporarily();
+			});
+		}
+	}
+
+	private void positionKralHomeBtn(String url, boolean fs) {
+		if (kralHomeBtn == null) return;
+		float d = kralHomeBtn.getResources().getDisplayMetrics().density;
+		int sz = (int) (44 * d);
+		FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+				sz, sz, fs ? (Gravity.TOP | Gravity.START) : (Gravity.BOTTOM | Gravity.END));
+		if (fs) {
+			lp.topMargin = (int) (16 * d);
+			lp.leftMargin = (int) (16 * d);
+		} else {
+			String u = url == null ? "" : url.toLowerCase();
+			boolean isYtOrYtm = u.contains("music.youtube.com") || u.contains("m.youtube.com") || u.contains("youtube.com");
+			lp.rightMargin = (int) (16 * d);
+			lp.bottomMargin = (int) ((isYtOrYtm ? 78 : 18) * d);
+		}
+		kralHomeBtn.setLayoutParams(lp);
+	}
+
+	private void updateKralHomeVisibility() {
+		if (kralHomeBtn == null) return;
+		if (isKralLocalUrl(kralCurUrl)) {
+			kralHandler.removeCallbacks(kralHomeHideTask);
+			kralHomeBtn.setVisibility(View.GONE);
+			return;
+		}
+		positionKralHomeBtn(kralCurUrl, kralFullscreen);
+		kralHomeBtn.animate().cancel();
+		kralHomeBtn.setAlpha(1f);
+		if (kralFullscreen) {
+			kralHomeBtn.setVisibility(View.GONE);
+		} else {
+			kralHomeBtn.setVisibility(View.VISIBLE);
+			kralHomeBtn.bringToFront();
+		}
+	}
+
+	private void updateKralFullscreen(boolean isFs) {
+		kralFullscreen = isFs;
+		kralHandler.removeCallbacks(kralHomeHideTask);
+		updateKralHomeVisibility();
+	}
+
+	private void showKralHomeTemporarily() {
+		if (kralHomeBtn == null || isKralLocalUrl(kralCurUrl)) return;
+		kralHandler.removeCallbacks(kralHomeHideTask);
+		positionKralHomeBtn(kralCurUrl, true);
+		kralHomeBtn.animate().cancel();
+		kralHomeBtn.setAlpha(1f);
+		kralHomeBtn.setVisibility(View.VISIBLE);
+		kralHomeBtn.bringToFront();
+		kralHandler.postDelayed(kralHomeHideTask, 5000L);
+	}
+
+	private void exitKralFullscreen() {
+		kralHandler.removeCallbacks(kralHomeHideTask);
+		if (kralWebView != null) {
+			try {
+				kralWebView.evaluateJavascript(
+						"(function(){try{if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();else if(document.webkitFullscreenElement&&document.webkitExitFullscreen)document.webkitExitFullscreen();}catch(e){}})();",
+						null);
+			} catch (Throwable ignored) {}
+		}
+		if (kralChromeClient != null && kralChromeClient.isFullScreen()) {
+			kralChromeClient.exitFullScreen();
+		}
+		updateKralFullscreen(false);
+	}
+
+	private void injectYtGestures(FermataWebView wv, String url) {
+		if (!BuildConfig.AUTO || wv == null || url == null || isKralLocalUrl(url)) return;
+		String low = url.toLowerCase();
+		if (!low.contains("youtube.com") && !low.contains("youtu.be")) return;
+		try {
+			wv.evaluateJavascript(
+					"(function(){" +
+							"if(window.__kralYtFsInit)return;window.__kralYtFsInit=true;" +
+							"var rep=function(){var fs=!!(document.fullscreenElement||document.webkitFullscreenElement);if(window.KralHost&&window.KralHost.onWebFullscreen)window.KralHost.onWebFullscreen(fs);};" +
+							"document.addEventListener('fullscreenchange',rep,true);document.addEventListener('webkitfullscreenchange',rep,true);" +
+							"var lt=0,lx=0,ly=0;" +
+							"var isYt=function(){var h=(location.hostname||'').toLowerCase();return h.indexOf('youtube.com')>=0&&h.indexOf('music.youtube.com')<0;};" +
+							"var onP=function(t,x,y){if(t&&t.closest&&t.closest('#movie_player,.html5-video-player,.player-container,ytm-player,#player,video'))return true;var v=document.querySelector('video');if(v){var r=v.getBoundingClientRect();return r.width>120&&r.height>80&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;}return false;};" +
+							"var en=function(){var b=document.querySelector('.fullscreen-icon,button.fullscreen-icon,button[aria-label*=\"Tam ekran\"],button[aria-label*=\"Full screen\"],.ytp-fullscreen-button');if(b){try{b.click();return;}catch(e){}}var p=document.getElementById('movie_player')||document.querySelector('.html5-video-player,video');if(p){if(p.requestFullscreen)p.requestFullscreen().catch(function(){});else if(p.webkitRequestFullscreen)try{p.webkitRequestFullscreen();}catch(e){}}};" +
+							"var ex=function(){if(document.fullscreenElement&&document.exitFullscreen){document.exitFullscreen().catch(function(){});return;}if(document.webkitFullscreenElement&&document.webkitExitFullscreen){try{document.webkitExitFullscreen();return;}catch(e){}}if(window.KralHost&&window.KralHost.exitFullscreen)window.KralHost.exitFullscreen();};" +
+							"document.addEventListener('touchend',function(ev){try{if(!ev.changedTouches||!ev.changedTouches.length)return;var fs=!!(document.fullscreenElement||document.webkitFullscreenElement);if(fs&&window.KralHost&&window.KralHost.onUserTap)window.KralHost.onUserTap();if(!isYt())return;var tc=ev.changedTouches[0],nw=Date.now(),dx=Math.abs(tc.clientX-lx),dy=Math.abs(tc.clientY-ly);if(nw-lt<330&&dx<60&&dy<60){if(fs){ev.preventDefault();ev.stopImmediatePropagation();lt=0;ex();return;}if(onP(ev.target,tc.clientX,tc.clientY)){ev.preventDefault();ev.stopImmediatePropagation();lt=0;en();return;}}lt=nw;lx=tc.clientX;ly=tc.clientY;}catch(e){}},true);" +
+							"})()", null);
+		} catch (Throwable ignored) {}
+	}
+
+	private void pollBridgeSyncAsync() {
+		if (kralSyncBusy || kralDestroyed) return;
+		kralSyncBusy = true;
+		final long since = kralSyncSeq;
+		final String curUrl = kralCurUrl == null ? "" : kralCurUrl;
+		new Thread(() -> {
+			HttpURLConnection conn = null;
+			try {
+				String u = KRAL_URL + "/api/sync/poll?client=aa&since=" + since + "&url=" + URLEncoder.encode(curUrl, "UTF-8");
+				conn = (HttpURLConnection) new URL(u).openConnection();
+				conn.setConnectTimeout(1500);
+				conn.setReadTimeout(2000);
+				if (conn.getResponseCode() == 200) {
+					BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+					StringBuilder sb = new StringBuilder();
+					String line;
+					while ((line = br.readLine()) != null) sb.append(line);
+					br.close();
+					JSONObject j = new JSONObject(sb.toString());
+					long serverSeq = j.optLong("seq", -1L);
+					JSONArray evs = j.optJSONArray("events");
+					if (kralSyncSeq < 0L) {
+						kralSyncSeq = serverSeq;
+					} else if (evs != null && evs.length() > 0) {
+						for (int i = 0; i < evs.length(); i++) {
+							JSONObject ev = evs.optJSONObject(i);
+							if (ev == null) continue;
+							long es = ev.optLong("seq", 0L);
+							if (es > kralSyncSeq) kralSyncSeq = es;
+							String kind = ev.optString("kind", "");
+							JSONObject payload = ev.optJSONObject("payload");
+							if ("ext_url".equals(kind) && payload != null) {
+								String target = payload.optString("url", "");
+								if (target.startsWith("http")) {
+									kralHandler.post(() -> {
+										if (kralDestroyed || kralWebView == null) return;
+										if (kralFullscreen) exitKralFullscreen();
+										kralCurUrl = target;
+										kralWebView.loadUrl(target);
+									});
+								}
+							} else if ("return_cockpit".equals(kind) || "tv_play".equals(kind) ||
+									"radio_play".equals(kind) || "yt_play".equals(kind) ||
+									"local_video".equals(kind) || "obd_cmd".equals(kind)) {
+								kralHandler.post(() -> {
+									if (kralDestroyed || kralWebView == null) return;
+									if (kralFullscreen) exitKralFullscreen();
+									kralCurUrl = KRAL_URL;
+									kralWebView.loadUrl(KRAL_URL);
+								});
+							}
+						}
+					} else if (serverSeq > kralSyncSeq) {
+						kralSyncSeq = serverSeq;
+					}
+				}
+			} catch (Throwable ignored) {
+			} finally {
+				if (conn != null) conn.disconnect();
+				kralSyncBusy = false;
+			}
+		}, "kral-aa-sync").start();
+	}
 
 	private void wakeKralBridge(Context ctx) {
 		try {
@@ -116,12 +381,75 @@ public class WebBrowserFragment extends MainActivityFragment
 		WebBrowserAddon addon = getAddon();
 		if (addon == null) return;
 
+		kralDestroyed = false;
 		Context ctx = view.getContext();
 		wakeKralBridge(ctx);
 		FermataWebView webView = view.findViewById(R.id.browserWebView);
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
+		kralWebView = webView;
 		FermataWebClient webClient = new FermataWebClient();
 		FermataChromeClient chromeClient = new FermataChromeClient(webView, fullScreenView);
+		kralChromeClient = chromeClient;
+
+		if (BuildConfig.AUTO && view instanceof FrameLayout root) {
+			float d = ctx.getResources().getDisplayMetrics().density;
+			kralFsDetector = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
+				@Override
+				public boolean onDoubleTap(@NonNull MotionEvent e) {
+					if (kralFullscreen) {
+						exitKralFullscreen();
+						return true;
+					}
+					return false;
+				}
+			});
+			kralHomeBtn = new KralHomeCircleView(ctx);
+			GradientDrawable bg = new GradientDrawable();
+			bg.setShape(GradientDrawable.OVAL);
+			bg.setColor(Color.parseColor("#CC121620"));
+			bg.setStroke(Math.max(2, (int) (1.6f * d)), Color.parseColor("#D9B45B"));
+			kralHomeBtn.setBackground(bg);
+			kralHomeBtn.setElevation(12 * d);
+			kralHomeBtn.setContentDescription("Ana Ekran");
+			kralHomeBtn.setVisibility(View.GONE);
+			kralHomeBtn.setClickable(true);
+			kralHomeBtn.setFocusable(true);
+			kralHomeBtn.setOnClickListener(v -> {
+				if (kralFullscreen) exitKralFullscreen();
+				kralCurUrl = KRAL_URL;
+				kralHomeBtn.setVisibility(View.GONE);
+				webView.loadUrl(KRAL_URL);
+			});
+			root.addView(kralHomeBtn, new FrameLayout.LayoutParams((int) (44 * d), (int) (44 * d), Gravity.BOTTOM | Gravity.END));
+
+			webView.addJavascriptInterface(new KralJsBridge(), "KralHost");
+			chromeClient.setFullScreenHost(new FermataChromeClient.FullScreenHost() {
+				@Override
+				public void onFullScreenChanged(boolean fullScreen) {
+					kralHandler.post(() -> updateKralFullscreen(fullScreen));
+				}
+
+				@Override
+				public void onFullScreenTouch(MotionEvent event) {
+					if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+						kralHandler.post(WebBrowserFragment.this::showKralHomeTemporarily);
+					}
+					if (kralFsDetector != null) kralFsDetector.onTouchEvent(event);
+				}
+			});
+			webClient.setUrlListener((url, finished) -> kralHandler.post(() -> {
+				if (url != null && !url.isEmpty() && !"about:blank".equals(url)) {
+					kralCurUrl = url;
+				}
+				updateKralHomeVisibility();
+				if (finished) {
+					injectAaPerfCss(webView);
+					injectYtGestures(webView, url);
+				}
+			}));
+			kralHandler.postDelayed(kralSyncTask, 1200L);
+		}
+
 		webView.init(addon, webClient, chromeClient);
 		tuneWebView(webView);
 		webView.loadUrl(KRAL_URL);
@@ -144,6 +472,12 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public void onDestroyView() {
+		kralDestroyed = true;
+		kralHandler.removeCallbacks(kralHomeHideTask);
+		kralHandler.removeCallbacks(kralSyncTask);
+		kralHomeBtn = null;
+		kralWebView = null;
+		kralChromeClient = null;
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		super.onDestroyView();
 	}
