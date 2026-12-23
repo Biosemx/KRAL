@@ -12,7 +12,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -127,6 +129,39 @@ public class WebBrowserFragment extends MainActivityFragment
 			});
 		} catch (Throwable ignored) {}
 	}
+
+	private int readSystemVolPct(Context ctx) {
+		try {
+			AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+			if (am == null) return -1;
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am.isStreamMute(AudioManager.STREAM_MUSIC)) return 0;
+			int maxV = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+			int curV = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+			return Math.max(0, Math.min(100, (int) Math.round((curV * 100.0) / maxV)));
+		} catch (Throwable ignored) {
+			return -1;
+		}
+	}
+
+	private final Runnable kralVolPoller = new Runnable() {
+		@Override
+		public void run() {
+			if (kralDestroyed) return;
+			Context c = getContext();
+			if (c != null) {
+				int pct = readSystemVolPct(c);
+				if (pct >= 0 && pct != kralLastVolPct) {
+					applyExtVolumePct(pct);
+					if (kralWebView != null && kralPageLoadedOnce) {
+						try {
+							kralWebView.evaluateJavascript("if(window.applyRemoteVolume)window.applyRemoteVolume(" + pct + ");", null);
+						} catch (Throwable ignored) {}
+					}
+				}
+			}
+			kralHandler.postDelayed(this, 250L);
+		}
+	};
 
 	private void applyExtVolumePct(int pct) {
 		final int clamped = Math.max(0, Math.min(100, pct));
@@ -912,6 +947,7 @@ public class WebBrowserFragment extends MainActivityFragment
 	public void onDestroyView() {
 		kralDestroyed = true;
 		kralHandler.removeCallbacks(kralHomeHideTask);
+		kralHandler.removeCallbacks(kralVolPoller);
 		try { kralPostExec.shutdownNow(); } catch (Throwable ignored) {}
 		kralHomeBtn = null;
 		kralWebView = null;
@@ -937,6 +973,7 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public void onPause() {
+		kralHandler.removeCallbacks(kralVolPoller);
 		super.onPause();
 		if (!BuildConfig.AUTO) return;
 		FermataWebView v = getWebView();
@@ -957,6 +994,10 @@ public class WebBrowserFragment extends MainActivityFragment
 		super.onResume();
 		Context c = getContext();
 		if (c != null) wakeKralBridge(c);
+		if (BuildConfig.AUTO) {
+			kralHandler.removeCallbacks(kralVolPoller);
+			kralHandler.post(kralVolPoller);
+		}
 		FermataWebView v = getWebView();
 		if (v == null) return;
 		v.onResume();
