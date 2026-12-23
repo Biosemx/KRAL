@@ -200,6 +200,18 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		@JavascriptInterface
+		public void openExternalWebBg(String url) {
+			if (url == null || url.isEmpty()) return;
+			loadExtWebBg(url);
+		}
+
+		@JavascriptInterface
+		public void openExternalWebFs(String url) {
+			if (url == null || url.isEmpty()) return;
+			showExtWebUrl(url, true);
+		}
+
+		@JavascriptInterface
 		public void extMediaControl(String cmd) {
 			if (cmd == null) return;
 			controlExtMedia(cmd);
@@ -280,14 +292,59 @@ public class WebBrowserFragment extends MainActivityFragment
 		} catch (Throwable ignored) {}
 	}
 
+	private void loadExtWebBg(String url) {
+		if (url == null || url.isEmpty()) return;
+		final String target = (url.startsWith("http://") || url.startsWith("https://")) ? url : "https://" + url;
+		kralHandler.post(() -> {
+			if (kralDestroyed || kralExtWebView == null) return;
+			try {
+				kralExtVisible = false;
+				notifyKokpitExtState(false, false);
+				String cur = kralExtWebView.getUrl() != null ? kralExtWebView.getUrl() : "";
+				String curHost = "";
+				String tgtHost = "";
+				try {
+					curHost = Uri.parse(cur).getHost() != null ? Uri.parse(cur).getHost().toLowerCase() : "";
+					tgtHost = Uri.parse(target).getHost() != null ? Uri.parse(target).getHost().toLowerCase() : "";
+				} catch (Throwable ignored) {}
+				boolean isSameRootHome = !curHost.isEmpty() && curHost.equals(tgtHost) &&
+						("https://music.youtube.com".equals(target) || "https://music.youtube.com/".equals(target) ||
+								"https://m.youtube.com".equals(target) || "https://m.youtube.com/".equals(target));
+				if (!isSameRootHome && !cur.equals(target)) {
+					kralCurExtUrl = target;
+					kralExtWebView.evaluateJavascript("window.__kralAutoPlayUrl='';window.__kralLastPayload='';", null);
+					kralExtWebView.loadUrl(target);
+					kralHandler.postDelayed(() -> {
+						if (!kralDestroyed && kralExtWebView != null) {
+							injectExtEarlyHook(kralExtWebView);
+							injectExtBackgroundAndGestures(kralExtWebView, target);
+						}
+					}, 900L);
+				} else if (cur.startsWith("http")) {
+					kralCurExtUrl = cur;
+				}
+				kralExtWebView.setVisibility(View.INVISIBLE);
+				if (kralWebView != null) kralWebView.bringToFront();
+				if (kralHomeBtn != null) kralHomeBtn.setVisibility(View.GONE);
+				kralExtWebView.onResume();
+				kralExtWebView.resumeTimers();
+				if (kralLastVolPct >= 0) applyExtVolumePct(kralLastVolPct);
+			} catch (Throwable ignored) {}
+		});
+	}
+
 	private void showExtWebUrl(String url) {
+		showExtWebUrl(url, false);
+	}
+
+	private void showExtWebUrl(String url, boolean tryFullscreen) {
 		if (url == null || url.isEmpty()) return;
 		final String target = (url.startsWith("http://") || url.startsWith("https://")) ? url : "https://" + url;
 		kralHandler.post(() -> {
 			if (kralDestroyed || kralExtWebView == null) return;
 			try {
 				String low = target.toLowerCase();
-				if (kralFullscreen && !low.contains("/watch") && !low.contains("/shorts/") && !low.contains("/live/")) {
+				if (kralFullscreen && !tryFullscreen && !low.contains("/watch") && !low.contains("/shorts/") && !low.contains("/live/")) {
 					exitKralFullscreen();
 				}
 				if (!kralFullscreen && kralExtChromeClient != null) {
@@ -332,6 +389,20 @@ public class WebBrowserFragment extends MainActivityFragment
 				kralExtWebView.onResume();
 				kralExtWebView.resumeTimers();
 				if (kralLastVolPct >= 0) applyExtVolumePct(kralLastVolPct);
+				if (tryFullscreen) {
+					kralHandler.postDelayed(() -> {
+						if (kralDestroyed || !kralExtVisible || kralExtWebView == null) return;
+						try {
+							kralExtWebView.evaluateJavascript(
+									"(function(){try{if(document.fullscreenElement||document.webkitFullscreenElement)return;" +
+											"var p=document.getElementById('movie_player')||document.querySelector('.html5-video-player,#player-container-id,video');" +
+											"if(p){if(typeof p.requestFullscreen==='function'){p.requestFullscreen().catch(function(){});return;}else if(typeof p.webkitRequestFullscreen==='function'){p.webkitRequestFullscreen();return;}}" +
+											"var b=document.querySelector('button.fullscreen-icon,button[aria-label*=\"Tam ekran\"],button[aria-label*=\"Full screen\"],.ytp-fullscreen-button');" +
+											"if(b)b.click();}catch(e){}})();",
+									null);
+						} catch (Throwable ignored) {}
+					}, 650L);
+				}
 			} catch (Throwable ignored) {}
 		});
 	}
