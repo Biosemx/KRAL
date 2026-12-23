@@ -175,13 +175,17 @@ public class FermataChromeClient extends WebChromeClient {
 
 	protected void addCustomView(View view) {
 		ViewGroup fs = getFullScreenView();
+		fs.removeAllViews();
 		fs.addView(view, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		fs.setVisibility(VISIBLE);
+		fs.bringToFront();
+		fs.requestLayout();
 	}
 
 	protected void removeCustomView(View view) {
 		ViewGroup fs = getFullScreenView();
 		fs.removeView(view);
+		fs.removeAllViews();
 		fs.setVisibility(GONE);
 	}
 

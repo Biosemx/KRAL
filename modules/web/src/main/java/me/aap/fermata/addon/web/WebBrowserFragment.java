@@ -382,6 +382,13 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	private void updateKralFullscreen(boolean isFs) {
 		kralFullscreen = isFs;
+		if (isFs && kralExtChromeClient != null) {
+			ViewGroup fs = kralExtChromeClient.getFullScreenView();
+			if (fs != null && fs.getVisibility() == View.VISIBLE) {
+				fs.bringToFront();
+				fs.requestLayout();
+			}
+		}
 		if (kralExtWebView != null) {
 			try { kralExtWebView.evaluateJavascript("window.__kralNativeFs=" + (isFs ? "true" : "false") + ";", null); } catch (Throwable ignored) {}
 		}
