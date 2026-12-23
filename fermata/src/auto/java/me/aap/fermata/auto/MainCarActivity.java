@@ -83,14 +83,34 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 
 	private void wakeKralBridge() {
 		try {
-			Intent i = new Intent();
+			Intent i = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN");
 			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 				startForegroundService(i);
 			} else {
 				startService(i);
 			}
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+			try {
+				Intent b = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN");
+				b.setPackage("com.otokokpit.bridge");
+				sendBroadcast(b);
+			} catch (Throwable ignored2) {}
+		}
+	}
+
+	private void notifyKralBridgeClosed() {
+		try {
+			Intent i = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_CLOSE");
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			startService(i);
+		} catch (Throwable ignored) {
+			try {
+				Intent b = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_CLOSE");
+				b.setPackage("com.otokokpit.bridge");
+				sendBroadcast(b);
+			} catch (Throwable ignored2) {}
+		}
 	}
 
 	private void forceKralCockpit(MainActivityDelegate d) {
@@ -163,6 +183,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 	@Override
 	@SuppressWarnings("unchecked")
 	public void onDestroy() {
+		notifyKralBridgeClosed();
 		super.onDestroy();
 		getActivityDelegate().onSuccess(MainActivityDelegate::onActivityDestroy)
 				.thenRun(() -> ActivityDelegate.setContextToDelegate(null));

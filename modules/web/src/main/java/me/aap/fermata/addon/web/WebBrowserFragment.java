@@ -702,11 +702,31 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	private void wakeKralBridge(Context ctx) {
 		try {
-			Intent i = new Intent();
+			Intent i = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN");
 			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
 			if (VERSION.SDK_INT >= VERSION_CODES.O) ctx.startForegroundService(i);
 			else ctx.startService(i);
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+			try {
+				Intent b = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN");
+				b.setPackage("com.otokokpit.bridge");
+				ctx.sendBroadcast(b);
+			} catch (Throwable ignored2) {}
+		}
+	}
+
+	private void notifyKralBridgeClosed(Context ctx) {
+		try {
+			Intent i = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_CLOSE");
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			ctx.startService(i);
+		} catch (Throwable ignored) {
+			try {
+				Intent b = new Intent("com.otokokpit.bridge.ACTION_KRAL_HOST_CLOSE");
+				b.setPackage("com.otokokpit.bridge");
+				ctx.sendBroadcast(b);
+			} catch (Throwable ignored2) {}
+		}
 	}
 
 	@SuppressWarnings("deprecation")
@@ -897,6 +917,8 @@ public class WebBrowserFragment extends MainActivityFragment
 		kralWebView = null;
 		kralExtWebView = null;
 		kralExtChromeClient = null;
+		Context c = getContext();
+		if (c != null) notifyKralBridgeClosed(c);
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		super.onDestroyView();
 	}
@@ -933,6 +955,8 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onResume() {
 		super.onResume();
+		Context c = getContext();
+		if (c != null) wakeKralBridge(c);
 		FermataWebView v = getWebView();
 		if (v == null) return;
 		v.onResume();

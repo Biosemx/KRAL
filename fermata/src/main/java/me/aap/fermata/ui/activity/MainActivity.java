@@ -101,6 +101,24 @@ public class MainActivity extends SplitCompatActivityBase
 		super.finish();
 	}
 
+	private void sendKralBridgeSignal(String action, boolean foreground) {
+		try {
+			Intent i = new Intent(action);
+			i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+			if (foreground && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+				startForegroundService(i);
+			} else {
+				startService(i);
+			}
+		} catch (Throwable ignored) {
+			try {
+				Intent b = new Intent(action);
+				b.setPackage("com.otokokpit.bridge");
+				sendBroadcast(b);
+			} catch (Throwable ignored2) {}
+		}
+	}
+
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		MainActivityDelegate.setTheme(this,
@@ -113,10 +131,12 @@ public class MainActivity extends SplitCompatActivityBase
 			}
 		});
 		super.onCreate(savedInstanceState);
+		sendKralBridgeSignal("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN", true);
 	}
 
 	@Override
 	protected void onDestroy() {
+		sendKralBridgeSignal("com.otokokpit.bridge.ACTION_KRAL_HOST_CLOSE", false);
 		AddonManager.get().removeBroadcastListener(this);
 		super.onDestroy();
 	}
@@ -125,6 +145,7 @@ public class MainActivity extends SplitCompatActivityBase
 	protected void onResume() {
 		super.onResume();
 		activeInstance = this;
+		sendKralBridgeSignal("com.otokokpit.bridge.ACTION_KRAL_HOST_OPEN", true);
 	}
 
 	@Override
