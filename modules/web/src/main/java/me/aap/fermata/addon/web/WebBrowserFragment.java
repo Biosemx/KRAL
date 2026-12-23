@@ -155,6 +155,11 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 
 		@JavascriptInterface
+		public void hideExtToBg() {
+			WebBrowserFragment.this.hideExtToBg();
+		}
+
+		@JavascriptInterface
 		public void stopExtBgMedia() {
 			WebBrowserFragment.this.stopExtBgMedia();
 		}
@@ -295,8 +300,40 @@ public class WebBrowserFragment extends MainActivityFragment
 			});
 			return;
 		}
+		if ("hide".equals(cmd)) {
+			hideExtToBg();
+			return;
+		}
 		if ("stop".equals(cmd)) {
 			stopExtBgMedia();
+			return;
+		}
+		if ("pause".equals(cmd)) {
+			String js = "(function(){try{" +
+					"window.__kralExtKeepUntil=0;" +
+					"var ms=window.__kralMsHandlers||{};" +
+					"var v=document.querySelector('video,audio');" +
+					"if(v&&!v.paused){if(typeof ms.pause==='function'){try{ms.pause();return;}catch(e){}}v.pause();return;}" +
+					"var btn=document.querySelector('#play-pause-button[aria-label*=\"Duraklat\" i],#play-pause-button[aria-label*=\"Pause\" i],button[aria-label*=\"Duraklat\" i],button[aria-label*=\"Pause\" i]');" +
+					"if(btn)btn.click();" +
+					"}catch(e){}})();";
+			kralHandler.post(() -> {
+				try { kralExtWebView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+			});
+			return;
+		}
+		if ("play".equals(cmd)) {
+			String js = "(function(){try{" +
+					"window.__kralExtKeepUntil=Date.now()+3500;" +
+					"var ms=window.__kralMsHandlers||{};" +
+					"var v=document.querySelector('video,audio');" +
+					"if(v&&v.paused){if(typeof ms.play==='function'){try{ms.play();return;}catch(e){}}v.play().catch(function(){});return;}" +
+					"var btn=document.querySelector('#play-pause-button[aria-label*=\"Oynat\" i],#play-pause-button[aria-label*=\"Play\" i],button[aria-label*=\"Oynat\" i],button[aria-label*=\"Play\" i]');" +
+					"if(btn)btn.click();" +
+					"}catch(e){}})();";
+			kralHandler.post(() -> {
+				try { kralExtWebView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+			});
 			return;
 		}
 		if ("toggle".equals(cmd)) {
@@ -458,6 +495,7 @@ public class WebBrowserFragment extends MainActivityFragment
 							"if(!title){var t=String(document.title||'').replace(/\\s*[-–|•]\\s*(YouTube Music|YouTube|Spotify)\\s*$/i,'').trim();if(t&&!/^(YouTube Music|YouTube|Spotify|about:blank|loading\\.\\.\\.)$/i.test(t))title=t;}" +
 							"var playing=!!(ae&&!ae.paused&&!ae.ended);" +
 							"if(!playing&&navigator.mediaSession&&navigator.mediaSession.playbackState==='playing')playing=true;" +
+							"if(isMedia&&p.indexOf('/watch')>=0&&window.__kralAutoPlayUrl!==location.href){var ap=document.querySelector('video,audio');if(ap&&ap.paused&&(ap.currentSrc||ap.readyState>=1)){window.__kralAutoPlayUrl=location.href;ap.play().catch(function(){});}}" +
 							"if(playing&&isMedia)window.__kralExtKeepUntil=now+3500;" +
 							"var gr=isMedia&&now<(window.__kralExtKeepUntil||0);" +
 							"var ow=p.indexOf('/watch')>=0||p.indexOf('/shorts/')>=0||p.indexOf('/live/')>=0||!!ae;" +
