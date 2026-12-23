@@ -137,8 +137,10 @@ public class WebBrowserFragment extends MainActivityFragment
 			if (kralDestroyed || kralExtWebView == null) return;
 			try {
 				kralExtWebView.evaluateJavascript(
-						"(function(){try{window.__kralExtVol=" + volStr + ";window.__kralExtMuted=" + muteStr + ";" +
+						"(function(){try{window.__kralExtVol=" + volStr + ";window.__kralExtVolPct=" + clamped + ";window.__kralExtMuted=" + muteStr + ";" +
 								"document.querySelectorAll('video,audio').forEach(function(e){try{e.volume=window.__kralExtVol;e.muted=window.__kralExtMuted;}catch(ex){}});" +
+								"var mp=document.getElementById('movie_player');if(mp){try{if(typeof mp.setVolume==='function')mp.setVolume(window.__kralExtVolPct);if(window.__kralExtMuted&&typeof mp.mute==='function')mp.mute();else if(!window.__kralExtMuted&&typeof mp.unMute==='function')mp.unMute();}catch(ex){}}" +
+								"var pb=document.querySelector('ytmusic-player-bar');if(pb&&pb.playerApi){try{if(typeof pb.playerApi.setVolume==='function')pb.playerApi.setVolume(window.__kralExtVolPct);if(window.__kralExtMuted&&typeof pb.playerApi.mute==='function')pb.playerApi.mute();else if(!window.__kralExtMuted&&typeof pb.playerApi.unMute==='function')pb.playerApi.unMute();}catch(ex){}}" +
 								"}catch(e){}})();",
 						null);
 			} catch (Throwable ignored) {}
@@ -584,7 +586,7 @@ public class WebBrowserFragment extends MainActivityFragment
 							"var isYtm=h.indexOf('music.youtube.com')>=0,isYt=!isYtm&&(h.indexOf('youtube.com')>=0||h.indexOf('youtu.be')>=0),isSp=h.indexOf('spotify.com')>=0;" +
 							"var isMedia=isYtm||isYt||isSp;" +
 							"var els=Array.prototype.slice.call(document.querySelectorAll('video,audio'));" +
-							"if(typeof window.__kralExtVol==='number'){var vv=Math.max(0,Math.min(1,window.__kralExtVol)),mt=!!window.__kralExtMuted;els.forEach(function(e){try{if(Math.abs((e.volume||0)-vv)>0.02)e.volume=vv;if(e.muted!==mt)e.muted=mt;}catch(ex){}});}" +
+							"if(typeof window.__kralExtVol==='number'){var vv=Math.max(0,Math.min(1,window.__kralExtVol)),vp=typeof window.__kralExtVolPct==='number'?window.__kralExtVolPct:Math.round(vv*100),mt=!!window.__kralExtMuted;els.forEach(function(e){try{if(Math.abs((e.volume||0)-vv)>0.02)e.volume=vv;if(e.muted!==mt)e.muted=mt;}catch(ex){}});var mpp=document.getElementById('movie_player');if(mpp){try{if(typeof mpp.setVolume==='function'&&Math.abs((mpp.getVolume?mpp.getVolume():vp)-vp)>2)mpp.setVolume(vp);if(mt&&typeof mpp.mute==='function')mpp.mute();else if(!mt&&typeof mpp.unMute==='function')mpp.unMute();}catch(ex){}}var pbb=document.querySelector('ytmusic-player-bar');if(pbb&&pbb.playerApi){try{if(typeof pbb.playerApi.setVolume==='function')pbb.playerApi.setVolume(vp);if(mt&&typeof pbb.playerApi.mute==='function')pbb.playerApi.mute();else if(!mt&&typeof pbb.playerApi.unMute==='function')pbb.playerApi.unMute();}catch(ex){}}}" +
 							"var ae=els.find(function(e){return !e.paused&&!e.ended&&(e.currentSrc||e.readyState>=2);})||els.find(function(e){return !!(e.currentSrc||e.src)&&e.readyState>=1;})||null;" +
 							"var md=(navigator.mediaSession&&navigator.mediaSession.metadata)||null;" +
 							"var title=(md&&md.title)?String(md.title).trim():'';" +
