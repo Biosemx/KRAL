@@ -96,6 +96,10 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@Override
 	public boolean onJsBeforeUnload(WebView view, String url, String message, JsResult result) {
+		if (BuildConfig.AUTO) {
+			result.confirm();
+			return true;
+		}
 		return onJsConfirm(view, url, message, result);
 	}
 
@@ -219,6 +223,7 @@ public class FermataChromeClient extends WebChromeClient {
 		if (!isFullScreen() || (event.getAction() != ACTION_DOWN)) return false;
 
 		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
+		if (a.isKralFullScreen()) return false;
 		FloatingButton fb = a.getFloatingButton();
 		long st = touchStamp = System.currentTimeMillis();
 

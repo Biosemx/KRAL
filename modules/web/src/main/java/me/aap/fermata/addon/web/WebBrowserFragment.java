@@ -220,7 +220,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (Uri.parse(url).getScheme() == null) url = getSearchUrl() + url;
 		FermataWebView v = getWebView();
 		if (v != null) {
-			if (!(this instanceof YoutubeFragment) && isYoutubeUri(Uri.parse(url)) &&
+			if (!BuildConfig.AUTO && !(this instanceof YoutubeFragment) && isYoutubeUri(Uri.parse(url)) &&
 					AddonManager.get().hasAddon(me.aap.fermata.R.id.youtube_fragment)) {
 				String u = url;
 				MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(a -> {

@@ -243,9 +243,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	public boolean isKralFullScreen() {
 		if (isCarActivity()) return true;
-		if (!AUTO) return false;
-		int webId = getWebBrowserFragmentId();
-		return (webId != ID_NULL) && (getActiveFragmentId() == webId);
+		return AUTO && !webFallbackFailed;
 	}
 
 	@Override
@@ -292,7 +290,7 @@ public class MainActivityDelegate extends ActivityDelegate
 						". Result: " + Arrays.toString(result));
 			}
 
-			if (isCarActivity() && showWebBrowserIfAvailable()) {
+			if ((isCarActivity() || AUTO) && showWebBrowserIfAvailable()) {
 				return;
 			}
 
@@ -365,7 +363,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private void defaultIntent() {
-		if (isCarActivity() && showWebBrowserIfAvailable()) {
+		if ((isCarActivity() || AUTO) && showWebBrowserIfAvailable()) {
 			return;
 		}
 
@@ -433,17 +431,13 @@ public class MainActivityDelegate extends ActivityDelegate
 		if (AUTO && getAppActivity().isCarActivity()) {
 			getMediaServiceBinder().getMediaSessionCallback().onCarScreenShown();
 		}
-		if (isCarActivity() && !webFallbackFailed) {
+		if ((isCarActivity() || AUTO) && !webFallbackFailed) {
 			post(() -> {
 				int webId = getWebBrowserFragmentId();
 				if ((webId != ID_NULL) && (getActiveFragmentId() != webId)) {
 					setActiveNavItemId(webId);
 					showFragment(webId);
 				}
-				setBarsHidden(true);
-			});
-		} else if (AUTO && isKralFullScreen()) {
-			post(() -> {
 				setBarsHidden(true);
 				setSystemUiVisibility();
 			});
@@ -652,7 +646,10 @@ public class MainActivityDelegate extends ActivityDelegate
 			if (tb != null) tb.setVisibility(visibility);
 			NavBarView nb = getNavBar();
 			if (nb != null) nb.setVisibility(visibility);
-			if (kralFs && (floatingButton != null)) floatingButton.setVisibility(GONE);
+			if (kralFs) {
+				if (controlPanel != null) controlPanel.forceGone();
+				if (floatingButton != null) floatingButton.setVisibility(GONE);
+			}
 		});
 	}
 
@@ -754,7 +751,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public void backToNavFragment() {
-		if (isCarActivity() && showWebBrowserIfAvailable()) {
+		if ((isCarActivity() || AUTO) && showWebBrowserIfAvailable()) {
 			return;
 		}
 		int id = getActiveNavItemId();
@@ -1123,11 +1120,14 @@ public class MainActivityDelegate extends ActivityDelegate
 		floatingButton.setScale(getPrefs().getTextIconSizePref(this));
 		controlPanel.bind(getMediaServiceBinder());
 
-		if (isCarActivity()) {
+		if (isCarActivity() || isKralFullScreen()) {
 			barsHidden = true;
 			if (toolBar != null) toolBar.setVisibility(GONE);
 			if (navBar != null) navBar.setVisibility(GONE);
+			if (controlPanel != null) controlPanel.forceGone();
 			if (floatingButton != null) floatingButton.setVisibility(GONE);
+			View mainView = a.findViewById(R.id.main_activity);
+			if (mainView != null) mainView.setPadding(0, 0, 0, 0);
 		}
 
 		if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM && !a.isCarActivity()) {

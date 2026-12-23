@@ -207,9 +207,24 @@ public class ControlPanelView extends ConstraintLayout
 		return mask != 0;
 	}
 
+	public void forceGone() {
+		mask &= ~MASK_VISIBLE;
+		hideTimer = null;
+		super.setVisibility(GONE);
+	}
+
 	@Override
 	public void setVisibility(int visibility) {
 		MainActivityDelegate a = getActivity();
+
+		if (a.isKralFullScreen()) {
+			mask &= ~MASK_VISIBLE;
+			super.setVisibility(GONE);
+			View fb = a.getFloatingButton();
+			if (fb != null) fb.setVisibility(GONE);
+			a.setBarsHidden(true);
+			return;
+		}
 
 		if (visibility == VISIBLE) {
 			mask |= MASK_VISIBLE;
@@ -245,6 +260,12 @@ public class ControlPanelView extends ConstraintLayout
 
 		View info = (v != null) ? v.getVideoInfoView() : null;
 		View fb = a.getFloatingButton();
+		if (a.isKralFullScreen()) {
+			if (fb != null) fb.setVisibility(GONE);
+			if (info != null) info.setVisibility(GONE);
+			super.setVisibility(GONE);
+			return;
+		}
 		int delay = getStartDelay();
 
 		if (delay == 0) {
@@ -266,7 +287,14 @@ public class ControlPanelView extends ConstraintLayout
 		MainActivityDelegate a = getActivity();
 		hideTimer = null;
 		mask &= ~MASK_VIDEO_MODE;
-		a.getFloatingButton().setVisibility(a.isKralFullScreen() ? GONE : VISIBLE);
+		View fb = a.getFloatingButton();
+		if (a.isKralFullScreen()) {
+			if (fb != null) fb.setVisibility(GONE);
+			super.setVisibility(GONE);
+			a.setBarsHidden(true);
+			return;
+		}
+		fb.setVisibility(VISIBLE);
 
 		if ((mask & MASK_VISIBLE) == 0) {
 			super.setVisibility(GONE);
@@ -375,6 +403,7 @@ public class ControlPanelView extends ConstraintLayout
 
 	public boolean onTouch(VideoView video) {
 		MainActivityDelegate a = getActivity();
+		if (a.isKralFullScreen()) return false;
 		BodyLayout b = a.getBody();
 
 		if (b.getMode() == BodyLayout.Mode.BOTH) {
@@ -414,6 +443,7 @@ public class ControlPanelView extends ConstraintLayout
 
 	public void onVideoSeek() {
 		MainActivityDelegate a = getActivity();
+		if (a.isKralFullScreen()) return;
 		VideoView vv = a.getMediaServiceBinder().getMediaSessionCallback().getVideoView();
 
 		if (vv == null) {
@@ -449,6 +479,11 @@ public class ControlPanelView extends ConstraintLayout
 	@Override
 	public void onPreferenceChanged(PreferenceStore store, List<Pref<?>> prefs) {
 		MainActivityDelegate a = getActivity();
+		if (a.isKralFullScreen()) {
+			forceGone();
+			a.setBarsHidden(true);
+			return;
+		}
 
 		if (MainActivityPrefs.hasControlPanelSizePref(a, prefs)) {
 			setSize(a.getPrefs().getControlPanelSizePref(a));
@@ -494,6 +529,11 @@ public class ControlPanelView extends ConstraintLayout
 
 	private void showHideBars(View v) {
 		MainActivityDelegate a = getActivity();
+		if (a.isKralFullScreen()) {
+			forceGone();
+			a.setBarsHidden(true);
+			return;
+		}
 		a.setBarsHidden(!a.isBarsHidden());
 		setShowHideBarsIcon(a);
 	}
