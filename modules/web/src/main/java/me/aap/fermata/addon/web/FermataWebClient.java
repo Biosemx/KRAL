@@ -28,11 +28,20 @@ public class FermataWebClient extends WebViewClientCompat {
 		void onUrlEvent(String url, boolean finished);
 	}
 
+	public interface ExternalUrlInterceptor {
+		boolean intercept(String url);
+	}
+
 	BooleanConsumer loading;
 	private UrlListener urlListener;
+	private ExternalUrlInterceptor externalInterceptor;
 
 	public void setUrlListener(UrlListener listener) {
 		this.urlListener = listener;
+	}
+
+	public void setExternalInterceptor(ExternalUrlInterceptor interceptor) {
+		this.externalInterceptor = interceptor;
 	}
 
 	@Override
@@ -76,6 +85,10 @@ public class FermataWebClient extends WebViewClientCompat {
 	@Override
 	public boolean shouldOverrideUrlLoading(@NonNull WebView view,
 																					@NonNull WebResourceRequest request) {
+		String urlStr = request.getUrl() != null ? request.getUrl().toString() : "";
+		if (externalInterceptor != null && externalInterceptor.intercept(urlStr)) {
+			return true;
+		}
 		if (!me.aap.fermata.BuildConfig.AUTO && isYoutubeUri(request.getUrl())) {
 			try {
 				MainActivityDelegate a =
@@ -83,7 +96,7 @@ public class FermataWebClient extends WebViewClientCompat {
 				if (a == null) return false;
 				if (!(a.showFragment(me.aap.fermata.R.id.youtube_fragment) instanceof YoutubeFragment f))
 					return false;
-				f.loadUrl(request.getUrl().toString());
+				f.loadUrl(urlStr);
 				return true;
 			} catch (IllegalArgumentException ex) {
 				Log.d(ex);

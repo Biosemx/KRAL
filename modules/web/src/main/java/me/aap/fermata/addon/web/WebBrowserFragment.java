@@ -71,12 +71,15 @@ public class WebBrowserFragment extends MainActivityFragment
 	private final Handler kralHandler = new Handler(Looper.getMainLooper());
 	private View kralHomeBtn;
 	private FermataWebView kralWebView;
-	private FermataChromeClient kralChromeClient;
+	private FermataWebView kralExtWebView;
+	private FermataChromeClient kralExtChromeClient;
 	private boolean kralFullscreen;
+	private boolean kralExtVisible;
+	private boolean kralExtBgActive;
+	private boolean kralPageLoadedOnce;
 	private boolean kralDestroyed;
-	private String kralCurUrl = KRAL_URL;
-	private long kralSyncSeq = -1L;
-	private boolean kralSyncBusy;
+	private String kralCurExtUrl = "";
+	private String kralLastExtMediaJson = "{\"active\":false}";
 	private GestureDetector kralFsDetector;
 	private final Runnable kralHomeHideTask = () -> {
 		if (kralFullscreen && kralHomeBtn != null) {
@@ -84,18 +87,6 @@ public class WebBrowserFragment extends MainActivityFragment
 				if (kralFullscreen && kralHomeBtn != null) kralHomeBtn.setVisibility(View.GONE);
 				if (kralHomeBtn != null) kralHomeBtn.setAlpha(1f);
 			}).start();
-		}
-	};
-	private final Runnable kralSyncTask = new Runnable() {
-		@Override
-		public void run() {
-			if (kralDestroyed || !BuildConfig.AUTO) return;
-			if (!isKralLocalUrl(kralCurUrl)) {
-				pollBridgeSyncAsync();
-			} else {
-				kralSyncSeq = -1L;
-			}
-			kralHandler.postDelayed(this, 1200L);
 		}
 	};
 
@@ -144,7 +135,53 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	/** Exposed as window.AndroidHost on the KRAL dashboard WebView (AA mode, isPhoneApp=false). */
+	private final class KralAndroidHostBridge {
+		@JavascriptInterface
+		public boolean isPhoneApp() {
+			return false;
+		}
+
+		@JavascriptInterface
+		public void openExternalWeb(String url) {
+			if (url == null || url.isEmpty()) return;
+			showExtWebUrl(url);
+		}
+
+		@JavascriptInterface
+		public void extMediaControl(String cmd) {
+			if (cmd == null) return;
+			controlExtMedia(cmd);
+		}
+
+		@JavascriptInterface
+		public void stopExtBgMedia() {
+			WebBrowserFragment.this.stopExtBgMedia();
+		}
+
+		@JavascriptInterface
+		public String getExtBgMediaJson() {
+			return kralLastExtMediaJson;
+		}
+	}
+
+	/** Exposed as window.KralHost on the background YouTube/YT Music WebView. */
 	private final class KralJsBridge {
+		@JavascriptInterface
+		public void reportMedia(String jsonStr) {
+			if (kralDestroyed || jsonStr == null || jsonStr.isEmpty()) return;
+			try {
+				JSONObject obj = new JSONObject(jsonStr);
+				boolean active = obj.optBoolean("active", false);
+				boolean playing = obj.optBoolean("playing", false);
+				String u = obj.optString("url", "");
+				if (u.startsWith("http")) kralCurExtUrl = u;
+				kralExtBgActive = active && (playing || u.contains("youtube.com") || u.contains("youtu.be") || u.contains("spotify.com"));
+				kralLastExtMediaJson = obj.toString();
+				kralHandler.post(WebBrowserFragment.this::pushExtMediaToKokpit);
+			} catch (Throwable ignored) {}
+		}
+
 		@JavascriptInterface
 		public void onWebFullscreen(boolean isFs) {
 			kralHandler.post(() -> updateKralFullscreen(isFs));
@@ -159,6 +196,150 @@ public class WebBrowserFragment extends MainActivityFragment
 		public void onUserTap() {
 			kralHandler.post(() -> {
 				if (kralFullscreen) showKralHomeTemporarily();
+			});
+		}
+	}
+
+	private void pushExtMediaToKokpit() {
+		if (kralDestroyed || kralWebView == null || !kralPageLoadedOnce) return;
+		try {
+			kralWebView.evaluateJavascript("if(window.onExtBgMedia){try{window.onExtBgMedia(" + kralLastExtMediaJson + ");}catch(e){}}", null);
+		} catch (Throwable ignored) {}
+	}
+
+	private void showExtWebUrl(String url) {
+		if (url == null || url.isEmpty()) return;
+		final String target = (url.startsWith("http://") || url.startsWith("https://")) ? url : "https://" + url;
+		kralHandler.post(() -> {
+			if (kralDestroyed || kralExtWebView == null) return;
+			try {
+				kralExtVisible = true;
+				String cur = kralExtWebView.getUrl() != null ? kralExtWebView.getUrl() : "";
+				String curHost = "";
+				String tgtHost = "";
+				try {
+					curHost = Uri.parse(cur).getHost() != null ? Uri.parse(cur).getHost().toLowerCase() : "";
+					tgtHost = Uri.parse(target).getHost() != null ? Uri.parse(target).getHost().toLowerCase() : "";
+				} catch (Throwable ignored) {}
+				boolean isSameRootHome = !curHost.isEmpty() && curHost.equals(tgtHost) &&
+						("https://music.youtube.com".equals(target) || "https://music.youtube.com/".equals(target) ||
+								"https://m.youtube.com".equals(target) || "https://m.youtube.com/".equals(target));
+				if (!isSameRootHome && !cur.equals(target)) {
+					kralCurExtUrl = target;
+					kralExtWebView.loadUrl(target);
+				} else if (cur.startsWith("http")) {
+					kralCurExtUrl = cur;
+				}
+				kralExtWebView.setVisibility(View.VISIBLE);
+				kralExtWebView.bringToFront();
+				updateKralHomeVisibility();
+				kralExtWebView.onResume();
+				kralExtWebView.resumeTimers();
+			} catch (Throwable ignored) {}
+		});
+	}
+
+	private void hideExtToBg() {
+		kralHandler.post(() -> {
+			kralHandler.removeCallbacks(kralHomeHideTask);
+			if (kralFullscreen) exitKralFullscreen();
+			kralExtVisible = false;
+			if (kralHomeBtn != null) kralHomeBtn.setVisibility(View.GONE);
+			if (kralExtWebView != null) kralExtWebView.setVisibility(View.INVISIBLE);
+			if (kralWebView != null) kralWebView.bringToFront();
+			if (kralExtBgActive && kralExtWebView != null) {
+				try {
+					kralExtWebView.onResume();
+					kralExtWebView.resumeTimers();
+				} catch (Throwable ignored) {}
+			}
+			pushExtMediaToKokpit();
+		});
+	}
+
+	private void stopExtBgMedia() {
+		kralHandler.post(() -> {
+			kralHandler.removeCallbacks(kralHomeHideTask);
+			if (kralFullscreen) exitKralFullscreen();
+			kralExtBgActive = false;
+			kralExtVisible = false;
+			kralLastExtMediaJson = "{\"active\":false}";
+			kralCurExtUrl = "";
+			if (kralHomeBtn != null) kralHomeBtn.setVisibility(View.GONE);
+			if (kralExtWebView != null) {
+				kralExtWebView.setVisibility(View.INVISIBLE);
+				try {
+					kralExtWebView.evaluateJavascript(
+							"(function(){try{window.__kralExtKeepUntil=0;window.__kralLastGood=null;document.querySelectorAll('video,audio').forEach(function(el){el.pause();});window.__kralLastPayload='';}catch(e){}})();",
+							null);
+					kralExtWebView.loadUrl("about:blank");
+				} catch (Throwable ignored) {}
+			}
+			if (kralWebView != null) kralWebView.bringToFront();
+			pushExtMediaToKokpit();
+		});
+	}
+
+	private void controlExtMedia(String cmd) {
+		if (kralDestroyed || kralExtWebView == null) return;
+		if ("reopen".equals(cmd)) {
+			kralHandler.post(() -> {
+				String u = kralExtWebView.getUrl() != null ? kralExtWebView.getUrl() : "";
+				if (kralCurExtUrl.startsWith("http") || u.startsWith("http")) {
+					kralExtVisible = true;
+					kralExtWebView.setVisibility(View.VISIBLE);
+					kralExtWebView.bringToFront();
+					updateKralHomeVisibility();
+					kralExtWebView.resumeTimers();
+				}
+			});
+			return;
+		}
+		if ("stop".equals(cmd)) {
+			stopExtBgMedia();
+			return;
+		}
+		if ("toggle".equals(cmd)) {
+			String js = "(function(){try{" +
+					"window.__kralExtKeepUntil=Date.now()+3500;" +
+					"var v=document.querySelector('video,audio');" +
+					"var ms=window.__kralMsHandlers||{};" +
+					"if(v&&(v.currentSrc||v.readyState>=1)){" +
+					"if(v.paused){if(typeof ms.play==='function'){try{ms.play();return;}catch(e){}}v.play().catch(function(){});}" +
+					"else{if(typeof ms.pause==='function'){try{ms.pause();return;}catch(e){}}v.pause();}" +
+					"return;}" +
+					"var btn=document.querySelector('#play-pause-button,ytmusic-player-bar #play-pause-button,button[aria-label*=\"Oynat\"],button[aria-label*=\"Duraklat\"],button[aria-label*=\"Play\"],button[aria-label*=\"Pause\"]');" +
+					"if(btn)btn.click();" +
+					"}catch(e){}})();";
+			kralHandler.post(() -> {
+				try { kralExtWebView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+			});
+			return;
+		}
+		if ("next".equals(cmd) || "prev".equals(cmd)) {
+			boolean isNext = "next".equals(cmd);
+			String msAction = isNext ? "nexttrack" : "previoustrack";
+			String pm = isNext ? "nextVideo" : "previousVideo";
+			String sel = isNext
+					? ".next-button,ytmusic-player-bar .next-button,button[aria-label*=\"Sonraki\"],button[aria-label*=\"Next\"]"
+					: ".previous-button,ytmusic-player-bar .previous-button,button[aria-label*=\"Önceki\"],button[aria-label*=\"Previous\"]";
+			String kc = isNext ? "N" : "P";
+			int code = isNext ? 78 : 80;
+			String js = "(function(){try{" +
+					"window.__kralExtKeepUntil=Date.now()+4500;" +
+					"var ms=window.__kralMsHandlers||{};" +
+					"if(typeof ms." + msAction + "==='function'){ms." + msAction + "();return 'ms';}" +
+					"var pb=document.querySelector('ytmusic-player-bar');" +
+					"if(pb&&pb.playerApi&&typeof pb.playerApi." + pm + "==='function'){pb.playerApi." + pm + "();return 'pb';}" +
+					"var mp=document.getElementById('movie_player');" +
+					"if(mp&&typeof mp." + pm + "==='function'){mp." + pm + "();return 'mp';}" +
+					"var btn=document.querySelector('" + sel + "');" +
+					"if(btn&&!btn.disabled){btn.click();return 'btn';}" +
+					"var app=document.querySelector('ytmusic-app')||document;" +
+					"app.dispatchEvent(new KeyboardEvent('keydown',{key:'" + kc + "',code:'Key" + kc + "',keyCode:" + code + ",which:" + code + ",shiftKey:true,bubbles:true}));" +
+					"}catch(e){}})();";
+			kralHandler.post(() -> {
+				try { kralExtWebView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
 			});
 		}
 	}
@@ -183,12 +364,12 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	private void updateKralHomeVisibility() {
 		if (kralHomeBtn == null) return;
-		if (isKralLocalUrl(kralCurUrl)) {
+		if (!kralExtVisible || isKralLocalUrl(kralCurExtUrl)) {
 			kralHandler.removeCallbacks(kralHomeHideTask);
 			kralHomeBtn.setVisibility(View.GONE);
 			return;
 		}
-		positionKralHomeBtn(kralCurUrl, kralFullscreen);
+		positionKralHomeBtn(kralCurExtUrl, kralFullscreen);
 		kralHomeBtn.animate().cancel();
 		kralHomeBtn.setAlpha(1f);
 		if (kralFullscreen) {
@@ -206,9 +387,9 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	private void showKralHomeTemporarily() {
-		if (kralHomeBtn == null || isKralLocalUrl(kralCurUrl)) return;
+		if (kralHomeBtn == null || !kralExtVisible) return;
 		kralHandler.removeCallbacks(kralHomeHideTask);
-		positionKralHomeBtn(kralCurUrl, true);
+		positionKralHomeBtn(kralCurExtUrl, true);
 		kralHomeBtn.animate().cancel();
 		kralHomeBtn.setAlpha(1f);
 		kralHomeBtn.setVisibility(View.VISIBLE);
@@ -218,12 +399,12 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	private void exitKralFullscreen() {
 		kralHandler.removeCallbacks(kralHomeHideTask);
-		if (kralChromeClient != null && kralChromeClient.isFullScreen()) {
-			kralChromeClient.exitFullScreen();
+		if (kralExtChromeClient != null && kralExtChromeClient.isFullScreen()) {
+			kralExtChromeClient.exitFullScreen();
 		}
-		if (kralWebView != null) {
+		if (kralExtWebView != null) {
 			try {
-				kralWebView.evaluateJavascript(
+				kralExtWebView.evaluateJavascript(
 						"(function(){try{window.__kralSpeedGuardUntil=Date.now()+1800;document.querySelectorAll('video').forEach(function(v){if(v&&v.playbackRate!==1)v.playbackRate=1;});var ex=document.querySelector('button[aria-label*=\"Tam ekrandan çık\"],button[aria-label*=\"Exit full screen\"],button[aria-label*=\"Küçült\"],button.fullscreen-icon[aria-pressed=\"true\"]');if(ex)ex.click();if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(function(){});else if(document.webkitFullscreenElement&&document.webkitExitFullscreen)document.webkitExitFullscreen();}catch(e){}})();",
 						null);
 			} catch (Throwable ignored) {}
@@ -231,14 +412,54 @@ public class WebBrowserFragment extends MainActivityFragment
 		updateKralFullscreen(false);
 	}
 
-	private void injectYtGestures(FermataWebView wv, String url) {
-		if (!BuildConfig.AUTO || wv == null || url == null || isKralLocalUrl(url)) return;
-		String low = url.toLowerCase();
-		if (!low.contains("youtube.com") && !low.contains("youtu.be")) return;
+	private void injectExtEarlyHook(FermataWebView wv) {
+		if (!BuildConfig.AUTO || wv == null) return;
 		try {
 			wv.evaluateJavascript(
-					"(function(){" +
-							"if(window.__kralYtFsInit)return;window.__kralYtFsInit=true;" +
+					"(function(){try{if(window.__kralMsHooked)return;window.__kralMsHooked=true;window.__kralMsHandlers=window.__kralMsHandlers||{};if(navigator.mediaSession&&typeof navigator.mediaSession.setActionHandler==='function'){var orig=navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);navigator.mediaSession.setActionHandler=function(a,h){try{if(typeof h==='function')window.__kralMsHandlers[a]=h;else delete window.__kralMsHandlers[a];}catch(e){}return orig(a,h);};}}catch(e){}})()",
+					null);
+		} catch (Throwable ignored) {}
+	}
+
+	private void injectExtBackgroundAndGestures(FermataWebView wv, String url) {
+		if (!BuildConfig.AUTO || wv == null || url == null || isKralLocalUrl(url)) return;
+		try {
+			wv.evaluateJavascript(
+					"(function(){try{" +
+							"if(!window.__kralBgShim){window.__kralBgShim=true;" +
+							"try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});}catch(e){}" +
+							"try{Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}" +
+							"try{Object.defineProperty(document,'webkitHidden',{configurable:true,get:function(){return false;}});}catch(e){}" +
+							"try{Object.defineProperty(document,'webkitVisibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}" +
+							"var sv=function(ev){ev.stopImmediatePropagation();};" +
+							"document.addEventListener('visibilitychange',sv,true);document.addEventListener('webkitvisibilitychange',sv,true);window.addEventListener('pagehide',sv,true);" +
+							"window.addEventListener('beforeunload',function(ev){try{delete ev.returnValue;}catch(e){}},true);}" +
+							"if(!window.__kralExtMon){window.__kralExtKeepUntil=0;window.__kralLastGood=null;" +
+							"window.__kralExtMon=setInterval(function(){try{" +
+							"var now=Date.now(),h=(location.hostname||'').toLowerCase(),p=location.pathname||'';" +
+							"var isYtm=h.indexOf('music.youtube.com')>=0,isYt=!isYtm&&(h.indexOf('youtube.com')>=0||h.indexOf('youtu.be')>=0),isSp=h.indexOf('spotify.com')>=0;" +
+							"var isMedia=isYtm||isYt||isSp;" +
+							"var els=Array.prototype.slice.call(document.querySelectorAll('video,audio'));" +
+							"var ae=els.find(function(e){return !e.paused&&!e.ended&&(e.currentSrc||e.readyState>=2);})||els.find(function(e){return !!(e.currentSrc||e.src)&&e.readyState>=1;})||null;" +
+							"var md=(navigator.mediaSession&&navigator.mediaSession.metadata)||null;" +
+							"var title=(md&&md.title)?String(md.title).trim():'';" +
+							"var sub=(md&&md.artist)?String(md.artist).trim():((md&&md.album)?String(md.album).trim():'');" +
+							"var art=(md&&md.artwork&&md.artwork.length)?(md.artwork[md.artwork.length-1].src||''):'';" +
+							"if(!title){var t=String(document.title||'').replace(/\\s*[-–|•]\\s*(YouTube Music|YouTube|Spotify)\\s*$/i,'').trim();if(t&&!/^(YouTube Music|YouTube|Spotify|about:blank|loading\\.\\.\\.)$/i.test(t))title=t;}" +
+							"var playing=!!(ae&&!ae.paused&&!ae.ended);" +
+							"if(!playing&&navigator.mediaSession&&navigator.mediaSession.playbackState==='playing')playing=true;" +
+							"if(playing&&isMedia)window.__kralExtKeepUntil=now+3500;" +
+							"var gr=isMedia&&now<(window.__kralExtKeepUntil||0);" +
+							"var ow=p.indexOf('/watch')>=0||p.indexOf('/shorts/')>=0||p.indexOf('/live/')>=0||!!ae;" +
+							"var active=!!(h&&location.href!=='about:blank'&&(playing||(ow&&title)||gr));" +
+							"var type=isYtm?'ytm':(isYt?'yt':(isSp?'spotify':'web'));" +
+							"if(!sub)sub=isYtm?'YouTube Music':(isYt?'YouTube':(isSp?'Spotify':h));" +
+							"if(title){window.__kralLastGood={title:title,sub:sub,art:art,type:type};}" +
+							"else if(gr&&window.__kralLastGood){title=window.__kralLastGood.title;sub=window.__kralLastGood.sub;art=window.__kralLastGood.art||art;}" +
+							"var pl=JSON.stringify({active:active,type:type,title:title||(isYtm?'YouTube Music':(isYt?'YouTube':h)),sub:sub,playing:playing||(gr&&!ae),url:location.href,art:art});" +
+							"if(window.__kralLastPayload!==pl){window.__kralLastPayload=pl;if(window.KralHost&&window.KralHost.reportMedia)window.KralHost.reportMedia(pl);}" +
+							"}catch(e){}},600);}" +
+							"if(!window.__kralYtFsInit){window.__kralYtFsInit=true;" +
 							"window.__kralSpeedGuardUntil=0;window.__kralDblSuppressUntil=0;" +
 							"var cs=function(){try{if(Date.now()>(window.__kralSpeedGuardUntil||0))return;document.querySelectorAll('video').forEach(function(v){if(v&&v.playbackRate&&v.playbackRate!==1)v.playbackRate=1;});}catch(e){}};" +
 							"document.addEventListener('ratechange',cs,true);" +
@@ -253,73 +474,9 @@ public class WebBrowserFragment extends MainActivityFragment
 							"var ex=function(){gs();try{var eb=document.querySelector('button[aria-label*=\"Tam ekrandan çık\"],button[aria-label*=\"Exit full screen\"],button[aria-label*=\"Küçült\"],button.fullscreen-icon[aria-pressed=\"true\"]');if(eb)eb.click();}catch(e){}try{if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(function(){});else if(document.webkitFullscreenElement&&document.webkitExitFullscreen)document.webkitExitFullscreen();}catch(e){}if(window.KralHost&&window.KralHost.exitFullscreen)window.KralHost.exitFullscreen();};" +
 							"['pointerdown','mousedown','click','dblclick'].forEach(function(et){document.addEventListener(et,function(ev){if(Date.now()<(window.__kralDblSuppressUntil||0)){ev.preventDefault();ev.stopImmediatePropagation();}},true);});" +
 							"document.addEventListener('touchstart',function(ev){try{if(!ev.touches||ev.touches.length!==1)return;var tc=ev.touches[0];sx=tc.clientX;sy=tc.clientY;if(!isYt())return;var fs=isFs(),nw=Date.now(),dx=Math.abs(tc.clientX-lx),dy=Math.abs(tc.clientY-ly);if(nw-lt<350&&dx<65&&dy<65&&(fs||onP(ev.target,tc.clientX,tc.clientY))){pd=true;window.__kralDblSuppressUntil=nw+500;gs();ev.preventDefault();ev.stopImmediatePropagation();}else{pd=false;}}catch(e){}},{capture:true,passive:false});" +
-							"document.addEventListener('touchend',function(ev){try{if(!ev.changedTouches||!ev.changedTouches.length)return;var tc=ev.changedTouches[0],fs=isFs();if(fs&&window.KralHost&&window.KralHost.onUserTap)window.KralHost.onUserTap();if(!isYt())return;if(pd){pd=false;lt=0;window.__kralDblSuppressUntil=Date.now()+450;ev.preventDefault();ev.stopImmediatePropagation();if(fs)ex();else en();return;}if(Math.abs(tc.clientX-sx)+Math.abs(tc.clientY-sy)<32){lt=Date.now();lx=tc.clientX;ly=tc.clientY;}}catch(e){}},{capture:true,passive:false});" +
-							"})()", null);
+							"document.addEventListener('touchend',function(ev){try{if(!ev.changedTouches||!ev.changedTouches.length)return;var tc=ev.changedTouches[0],fs=isFs();if(fs&&window.KralHost&&window.KralHost.onUserTap)window.KralHost.onUserTap();if(!isYt())return;if(pd){pd=false;lt=0;window.__kralDblSuppressUntil=Date.now()+450;ev.preventDefault();ev.stopImmediatePropagation();if(fs)ex();else en();return;}if(Math.abs(tc.clientX-sx)+Math.abs(tc.clientY-sy)<32){lt=Date.now();lx=tc.clientX;ly=tc.clientY;}}catch(e){}},{capture:true,passive:false});}" +
+							"}catch(e){}})()", null);
 		} catch (Throwable ignored) {}
-	}
-
-	private void pollBridgeSyncAsync() {
-		if (kralSyncBusy || kralDestroyed) return;
-		kralSyncBusy = true;
-		final long since = kralSyncSeq;
-		final String curUrl = kralCurUrl == null ? "" : kralCurUrl;
-		new Thread(() -> {
-			HttpURLConnection conn = null;
-			try {
-				String u = KRAL_URL + "/api/sync/poll?client=aa&since=" + since + "&url=" + URLEncoder.encode(curUrl, "UTF-8");
-				conn = (HttpURLConnection) new URL(u).openConnection();
-				conn.setConnectTimeout(1500);
-				conn.setReadTimeout(2000);
-				if (conn.getResponseCode() == 200) {
-					BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-					StringBuilder sb = new StringBuilder();
-					String line;
-					while ((line = br.readLine()) != null) sb.append(line);
-					br.close();
-					JSONObject j = new JSONObject(sb.toString());
-					long serverSeq = j.optLong("seq", -1L);
-					JSONArray evs = j.optJSONArray("events");
-					if (kralSyncSeq < 0L) {
-						kralSyncSeq = serverSeq;
-					} else if (evs != null && evs.length() > 0) {
-						for (int i = 0; i < evs.length(); i++) {
-							JSONObject ev = evs.optJSONObject(i);
-							if (ev == null) continue;
-							long es = ev.optLong("seq", 0L);
-							if (es > kralSyncSeq) kralSyncSeq = es;
-							String kind = ev.optString("kind", "");
-							JSONObject payload = ev.optJSONObject("payload");
-							if ("ext_url".equals(kind) && payload != null) {
-								String target = payload.optString("url", "");
-								if (target.startsWith("http")) {
-									kralHandler.post(() -> {
-										if (kralDestroyed || kralWebView == null) return;
-										if (kralFullscreen) exitKralFullscreen();
-										kralCurUrl = target;
-										kralWebView.loadUrl(target);
-									});
-								}
-							} else if ("return_cockpit".equals(kind) || "tv_play".equals(kind) ||
-									"radio_play".equals(kind) || "yt_play".equals(kind) ||
-									"local_video".equals(kind) || "obd_cmd".equals(kind)) {
-								kralHandler.post(() -> {
-									if (kralDestroyed || kralWebView == null) return;
-									if (kralFullscreen) exitKralFullscreen();
-									kralCurUrl = KRAL_URL;
-									kralWebView.loadUrl(KRAL_URL);
-								});
-							}
-						}
-					} else if (serverSeq > kralSyncSeq) {
-						kralSyncSeq = serverSeq;
-					}
-				}
-			} catch (Throwable ignored) {
-			} finally {
-				if (conn != null) conn.disconnect();
-				kralSyncBusy = false;
-			}
-		}, "kral-aa-sync").start();
 	}
 
 	private void wakeKralBridge(Context ctx) {
@@ -389,14 +546,17 @@ public class WebBrowserFragment extends MainActivityFragment
 		if (addon == null) return;
 
 		kralDestroyed = false;
+		kralPageLoadedOnce = false;
 		Context ctx = view.getContext();
 		wakeKralBridge(ctx);
 		FermataWebView webView = view.findViewById(R.id.browserWebView);
+		FermataWebView extWebView = view.findViewById(R.id.browserExtWebView);
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
 		kralWebView = webView;
+		kralExtWebView = extWebView;
+
 		FermataWebClient webClient = new FermataWebClient();
 		FermataChromeClient chromeClient = new FermataChromeClient(webView, fullScreenView);
-		kralChromeClient = chromeClient;
 
 		if (BuildConfig.AUTO && view instanceof FrameLayout root) {
 			float d = ctx.getResources().getDisplayMetrics().density;
@@ -421,40 +581,70 @@ public class WebBrowserFragment extends MainActivityFragment
 			kralHomeBtn.setVisibility(View.GONE);
 			kralHomeBtn.setClickable(true);
 			kralHomeBtn.setFocusable(true);
-			kralHomeBtn.setOnClickListener(v -> {
-				if (kralFullscreen) exitKralFullscreen();
-				kralCurUrl = KRAL_URL;
-				kralHomeBtn.setVisibility(View.GONE);
-				webView.loadUrl(KRAL_URL);
-			});
+			kralHomeBtn.setOnClickListener(v -> hideExtToBg());
 			root.addView(kralHomeBtn, new FrameLayout.LayoutParams((int) (44 * d), (int) (44 * d), Gravity.BOTTOM | Gravity.END));
 
-			webView.addJavascriptInterface(new KralJsBridge(), "KralHost");
-			chromeClient.setFullScreenHost(new FermataChromeClient.FullScreenHost() {
-				@Override
-				public void onFullScreenChanged(boolean fullScreen) {
-					kralHandler.post(() -> updateKralFullscreen(fullScreen));
+			webView.addJavascriptInterface(new KralAndroidHostBridge(), "AndroidHost");
+			webClient.setExternalInterceptor(url -> {
+				if (url == null || url.isEmpty() || isKralLocalUrl(url)) return false;
+				if (url.startsWith("http://") || url.startsWith("https://")) {
+					showExtWebUrl(url);
+					return true;
 				}
-
-				@Override
-				public void onFullScreenTouch(MotionEvent event) {
-					if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-						kralHandler.post(WebBrowserFragment.this::showKralHomeTemporarily);
-					}
-					if (kralFsDetector != null) kralFsDetector.onTouchEvent(event);
-				}
+				return false;
 			});
 			webClient.setUrlListener((url, finished) -> kralHandler.post(() -> {
-				if (url != null && !url.isEmpty() && !"about:blank".equals(url)) {
-					kralCurUrl = url;
-				}
-				updateKralHomeVisibility();
-				if (finished) {
+				if (finished && isKralLocalUrl(url)) {
+					kralPageLoadedOnce = true;
 					injectAaPerfCss(webView);
-					injectYtGestures(webView, url);
+					pushExtMediaToKokpit();
 				}
 			}));
-			kralHandler.postDelayed(kralSyncTask, 1200L);
+
+			if (extWebView != null) {
+				FermataWebClient extWebClient = new FermataWebClient();
+				FermataChromeClient extChromeClient = new FermataChromeClient(extWebView, fullScreenView);
+				kralExtChromeClient = extChromeClient;
+				extChromeClient.setFullScreenHost(new FermataChromeClient.FullScreenHost() {
+					@Override
+					public void onFullScreenChanged(boolean fullScreen) {
+						kralHandler.post(() -> updateKralFullscreen(fullScreen));
+					}
+
+					@Override
+					public void onFullScreenTouch(MotionEvent event) {
+						if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+							kralHandler.post(WebBrowserFragment.this::showKralHomeTemporarily);
+						}
+						if (kralFsDetector != null) kralFsDetector.onTouchEvent(event);
+					}
+				});
+				extWebClient.setExternalInterceptor(url -> {
+					if (url != null && isKralLocalUrl(url) && !url.equals("about:blank")) {
+						hideExtToBg();
+						return true;
+					}
+					return false;
+				});
+				extWebClient.setUrlListener((url, finished) -> kralHandler.post(() -> {
+					if (url != null && url.startsWith("http") && !isKralLocalUrl(url)) {
+						kralCurExtUrl = url;
+					}
+					injectExtEarlyHook(extWebView);
+					if (finished && url != null && url.startsWith("http") && !isKralLocalUrl(url)) {
+						updateKralHomeVisibility();
+						injectExtBackgroundAndGestures(extWebView, url);
+					}
+				}));
+				extWebView.addJavascriptInterface(new KralJsBridge(), "KralHost");
+				extWebView.init(addon, extWebClient, extChromeClient);
+				tuneWebView(extWebView);
+				try {
+					WebSettings es = extWebView.getSettings();
+					es.setUserAgentString(es.getUserAgentString().replace("; wv)", ")").replace("Version/4.0 ", ""));
+				} catch (Throwable ignored) {}
+				extWebView.setVisibility(View.INVISIBLE);
+			}
 		}
 
 		webView.init(addon, webClient, chromeClient);
@@ -481,10 +671,10 @@ public class WebBrowserFragment extends MainActivityFragment
 	public void onDestroyView() {
 		kralDestroyed = true;
 		kralHandler.removeCallbacks(kralHomeHideTask);
-		kralHandler.removeCallbacks(kralSyncTask);
 		kralHomeBtn = null;
 		kralWebView = null;
-		kralChromeClient = null;
+		kralExtWebView = null;
+		kralExtChromeClient = null;
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
 		super.onDestroyView();
 	}
@@ -585,6 +775,7 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public boolean isRootPage() {
+		if (kralExtVisible || kralFullscreen) return false;
 		FermataWebView v = getWebView();
 		if ((v == null) || (v.getWebChromeClient() == null)) return true;
 		return !v.getWebChromeClient().isFullScreen() && !v.canGoBack();
@@ -592,6 +783,18 @@ public class WebBrowserFragment extends MainActivityFragment
 
 	@Override
 	public boolean onBackPressed() {
+		if (kralExtVisible) {
+			if (kralFullscreen || (kralExtChromeClient != null && kralExtChromeClient.isFullScreen())) {
+				exitKralFullscreen();
+				return true;
+			}
+			if (kralExtWebView != null && kralExtWebView.canGoBack()) {
+				kralExtWebView.goBack();
+				return true;
+			}
+			hideExtToBg();
+			return true;
+		}
 		FermataWebView v = getWebView();
 		if (v == null) return false;
 		FermataChromeClient chrome = v.getWebChromeClient();
