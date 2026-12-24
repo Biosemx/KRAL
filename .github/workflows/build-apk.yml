@@ -5,6 +5,9 @@ on:
     branches: [ master, main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -106,3 +109,28 @@ jobs:
         with:
           name: KRAL-Tam-Ekran-APK
           path: out/KRAL-Tam-Ekran.apk
+
+      - name: GitHub Latest Release Yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          APK_SRC="$GITHUB_WORKSPACE/out/KRAL-Tam-Ekran.apk"
+          AAB_FILE=$(find fermata/build/outputs/bundle/autoRelease -name "*.aab" | head -n 1)
+          MANIFEST=$(java -jar "$GITHUB_WORKSPACE/bundletool.jar" dump manifest --bundle="$AAB_FILE" || true)
+          VC=$(echo "$MANIFEST" | grep -oE 'android:versionCode="[0-9]+"' | head -n 1 | grep -oE '[0-9]+' || echo "$((GITHUB_RUN_NUMBER))")
+          VN=$(echo "$MANIFEST" | grep -oE 'android:versionName="[^"]+"' | head -n 1 | sed -E 's/android:versionName="([^"]+)"/\1/' || echo "kral.${GITHUB_RUN_NUMBER}")
+          SHA=$(sha256sum "$APK_SRC" | awk '{print $1}')
+          NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          cp "$APK_SRC" "$RUNNER_TEMP/rel/KRAL-Tam-Ekran-latest.apk"
+          cat <<EOF > "$RUNNER_TEMP/rel/version.json"
+          {"repo":"Biosemx/KRAL","appName":"KRAL Tam Ekran","versionCode":${VC},"versionName":"${VN}","apkName":"KRAL-Tam-Ekran-latest.apk","sha256":"${SHA}","updatedAt":"${NOW}"}
+          EOF
+          echo "Release version.json:"
+          cat "$RUNNER_TEMP/rel/version.json"
+          if gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload latest "$RUNNER_TEMP/rel/KRAL-Tam-Ekran-latest.apk" "$RUNNER_TEMP/rel/version.json" --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit latest --title "KRAL Tam Ekran v${VN}" --notes "Otomatik derlenen son KRAL Tam Ekran APK sürümü (v${VN}, code ${VC}). KingInstaller ile silmeden üzerine kurun." -R "$GITHUB_REPOSITORY"
+          else
+            gh release create latest "$RUNNER_TEMP/rel/KRAL-Tam-Ekran-latest.apk" "$RUNNER_TEMP/rel/version.json" --title "KRAL Tam Ekran v${VN}" --notes "Otomatik derlenen son KRAL Tam Ekran APK sürümü (v${VN}, code ${VC}). KingInstaller ile silmeden üzerine kurun." -R "$GITHUB_REPOSITORY"
+          fi

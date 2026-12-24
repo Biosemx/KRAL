@@ -525,6 +525,90 @@ public class WebBrowserFragment extends MainActivityFragment
 		public void openApp(String pkg) {
 			launchAppPkg(pkg);
 		}
+
+		private void pushUpdateState(JSONObject state) {
+			final String json = state.toString();
+			kralHandler.post(() -> {
+				if (kralDestroyed || kralWebView == null) return;
+				try {
+					kralWebView.evaluateJavascript("if(window.onUpdateState){try{window.onUpdateState(" + json + ");}catch(e){}}", null);
+				} catch (Throwable ignored) {}
+			});
+		}
+
+		@JavascriptInterface
+		public String getAppVersionJson() {
+			Context ctx = getContext();
+			return (ctx != null) ? KralUpdateHelper.getVersionJson(ctx) : "{\"appName\":\"KRAL Tam Ekran\",\"autoInstall\":false}";
+		}
+
+		@JavascriptInterface
+		public String getUpdateDownloadDirLabel() {
+			Context ctx = getContext();
+			return (ctx != null) ? KralUpdateHelper.getSavedDirLabel(ctx) : KralUpdateHelper.DEFAULT_DIR_LABEL;
+		}
+
+		@JavascriptInterface
+		public void pickUpdateDownloadDir() {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				try {
+					MainActivityDelegate.getActivityDelegate(ctx).onSuccess(a -> {
+						Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+						i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+								Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+								Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION |
+								Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+						a.startActivityForResult(() -> i).onCompletion((data, err) -> {
+							if (err != null || data == null || data.getData() == null) return;
+							Uri uri = data.getData();
+							Context c = getContext();
+							if (c == null) return;
+							String label = KralUpdateHelper.savePickedTreeUri(c, uri);
+							try { android.widget.Toast.makeText(c, "İndirme klasörü: " + label, android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+							try {
+								pushUpdateState(new JSONObject()
+										.put("phase", "dir_changed")
+										.put("dirLabel", label)
+										.put("hasCustomDir", true)
+										.put("msg", "İndirme konumu kaydedildi: " + label));
+							} catch (Throwable ignored) {}
+						});
+					});
+				} catch (Throwable ignored) {
+					try { android.widget.Toast.makeText(ctx, "Dosya yöneticisi bu ekranda açılamadı", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored2) {}
+				}
+			});
+		}
+
+		@JavascriptInterface
+		public void clearUpdateDownloadDir() {
+			Context ctx = getContext();
+			if (ctx == null) return;
+			KralUpdateHelper.clearSavedDir(ctx);
+			try {
+				pushUpdateState(new JSONObject()
+						.put("phase", "dir_changed")
+						.put("dirLabel", KralUpdateHelper.DEFAULT_DIR_LABEL)
+						.put("hasCustomDir", false)
+						.put("msg", "İndirme konumu varsayılana döndürüldü: " + KralUpdateHelper.DEFAULT_DIR_LABEL));
+			} catch (Throwable ignored) {}
+		}
+
+		@JavascriptInterface
+		public void checkAndDownloadUpdate() {
+			Context ctx = getContext();
+			if (ctx == null) return;
+			KralUpdateHelper.checkAndDownloadOnly(ctx.getApplicationContext(), false, this::pushUpdateState);
+		}
+
+		@JavascriptInterface
+		public void forceDownloadUpdate() {
+			Context ctx = getContext();
+			if (ctx == null) return;
+			KralUpdateHelper.checkAndDownloadOnly(ctx.getApplicationContext(), true, this::pushUpdateState);
+		}
 	}
 
 	/** Exposed as window.KralHost on the background YouTube/YT Music WebView. */
