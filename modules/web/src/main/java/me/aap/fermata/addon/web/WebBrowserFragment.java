@@ -271,6 +271,77 @@ public class WebBrowserFragment extends MainActivityFragment
 		public String getExtBgMediaJson() {
 			return kralLastExtMediaJson;
 		}
+
+		@JavascriptInterface
+		public void openUrlInBrowser(String url) {
+			if (url == null || url.isEmpty()) return;
+			final String target = (url.startsWith("http://") || url.startsWith("https://")) ? url : "https://" + url;
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx != null) {
+					try {
+						Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
+						i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						ctx.startActivity(i);
+						return;
+					} catch (Throwable ignored) {}
+				}
+				showExtWebUrl(target);
+			});
+		}
+
+		@JavascriptInterface
+		public void openNavigationUri(String primaryUri, String fallbackUri, String webUri, String pkg) {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx != null) {
+					java.util.List<Intent> tries = new java.util.ArrayList<>();
+					if (primaryUri != null && !primaryUri.isEmpty()) {
+						Uri pUri = Uri.parse(primaryUri);
+						if (pkg != null && !pkg.isEmpty()) {
+							Intent ip = new Intent(Intent.ACTION_VIEW, pUri);
+							ip.setPackage(pkg);
+							ip.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+							tries.add(ip);
+						}
+						Intent ip2 = new Intent(Intent.ACTION_VIEW, pUri);
+						ip2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						tries.add(ip2);
+					}
+					if (fallbackUri != null && !fallbackUri.isEmpty()) {
+						Uri fUri = Uri.parse(fallbackUri);
+						if (pkg != null && !pkg.isEmpty()) {
+							Intent if1 = new Intent(Intent.ACTION_VIEW, fUri);
+							if1.setPackage(pkg);
+							if1.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+							tries.add(if1);
+						}
+						Intent if2 = new Intent(Intent.ACTION_VIEW, fUri);
+						if2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						tries.add(if2);
+					}
+					for (Intent intent : tries) {
+						try {
+							ctx.startActivity(intent);
+							return;
+						} catch (Throwable ignored) {}
+					}
+					if (webUri != null && !webUri.isEmpty()) {
+						try {
+							Intent iw = new Intent(Intent.ACTION_VIEW, Uri.parse(webUri));
+							iw.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+							ctx.startActivity(iw);
+							return;
+						} catch (Throwable ignored) {}
+					}
+				}
+				if (webUri != null && !webUri.isEmpty()) {
+					showExtWebUrl(webUri);
+				} else if (ctx != null) {
+					try { android.widget.Toast.makeText(ctx, "Harita uygulaması bulunamadı", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+				}
+			});
+		}
 	}
 
 	/** Exposed as window.KralHost on the background YouTube/YT Music WebView. */
