@@ -342,6 +342,189 @@ public class WebBrowserFragment extends MainActivityFragment
 				}
 			});
 		}
+
+		private void safeLaunch(Intent intent, String failMsg) {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null || intent == null) return;
+				try {
+					intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+					ctx.startActivity(intent);
+				} catch (Throwable ignored) {
+					try { android.widget.Toast.makeText(ctx, failMsg, android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored2) {}
+				}
+			});
+		}
+
+		@JavascriptInterface
+		public void copyText(String txt) {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null || txt == null) return;
+				try {
+					android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+					if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("KRAL", txt));
+					android.widget.Toast.makeText(ctx, "Kopyalandı ✓", android.widget.Toast.LENGTH_SHORT).show();
+				} catch (Throwable ignored) {}
+			});
+		}
+
+		@JavascriptInterface
+		public void shareText(String txt) {
+			if (txt == null) return;
+			Intent send = new Intent(Intent.ACTION_SEND);
+			send.setType("text/plain");
+			send.putExtra(Intent.EXTRA_TEXT, txt);
+			safeLaunch(Intent.createChooser(send, "Raporu Paylaş"), "Paylaşım açılamadı");
+		}
+
+		@JavascriptInterface
+		public void startVoice() {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				try {
+					Intent i = new Intent("ACTION_START_VOICE");
+					i.setClassName("com.otokokpit.bridge", "com.otokokpit.bridge.BridgeService");
+					if (VERSION.SDK_INT >= VERSION_CODES.O) ctx.startForegroundService(i);
+					else ctx.startService(i);
+				} catch (Throwable ignored) {
+					try { android.widget.Toast.makeText(ctx, "Sesli asistan başlatılamadı", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored2) {}
+				}
+			});
+		}
+
+		@JavascriptInterface
+		public void triggerKral() {
+			startVoice();
+		}
+
+		@JavascriptInterface
+		public void openDevSettings() {
+			safeLaunch(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), "Geliştirici seçenekleri açılamadı");
+		}
+
+		@JavascriptInterface
+		public void openWirelessDebuggingSettings() {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				try {
+					Intent i = new Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS");
+					i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+					ctx.startActivity(i);
+				} catch (Throwable ignored) {
+					try {
+						Intent i2 = new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+						i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						ctx.startActivity(i2);
+					} catch (Throwable ignored2) {
+						try { android.widget.Toast.makeText(ctx, "Geliştirici seçeneklerini manuel açın", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored3) {}
+					}
+				}
+			});
+		}
+
+		@JavascriptInterface
+		public void openBluetoothSettings() {
+			safeLaunch(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth ayarları açılamadı");
+		}
+
+		@JavascriptInterface
+		public void openShizuku() {
+			launchAppPkg("moe.shizuku.privileged.api");
+		}
+
+		@JavascriptInterface
+		public void openKingInstaller() {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				String[] pkgs = new String[] { "com.kinginstaller.app", "com.github.kinginstaller", "com.kinginstaller" };
+				for (String p : pkgs) {
+					try {
+						Intent i = ctx.getPackageManager().getLaunchIntentForPackage(p);
+						if (i != null) {
+							i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+							ctx.startActivity(i);
+							return;
+						}
+					} catch (Throwable ignored) {}
+				}
+				try { android.widget.Toast.makeText(ctx, "KingInstaller yüklü değil", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+			});
+		}
+
+		@JavascriptInterface
+		public void startSelfRepair() {
+			Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+			i.setData(Uri.parse("package:com.otokokpit.bridge"));
+			safeLaunch(i, "Uygulama ayarları açılamadı");
+		}
+
+		@JavascriptInterface
+		public void openAndroidAutoSettings() {
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				try {
+					Intent aa = ctx.getPackageManager().getLaunchIntentForPackage("com.google.android.projection.gearhead");
+					if (aa != null) {
+						aa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						ctx.startActivity(aa);
+						return;
+					}
+				} catch (Throwable ignored) {}
+				try {
+					Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:com.otokokpit.bridge"));
+					i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+					ctx.startActivity(i);
+				} catch (Throwable ignored) {}
+			});
+		}
+
+		@JavascriptInterface
+		public void openOverlaySettings() {
+			Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:com.otokokpit.bridge"));
+			safeLaunch(i, "Üstte gösterme ayarı açılamadı");
+		}
+
+		@JavascriptInterface
+		public void openBatterySettings() {
+			safeLaunch(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), "Pil ayarları açılamadı");
+		}
+
+		@JavascriptInterface
+		public void openNotificationSettings() {
+			Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+			i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, "com.otokokpit.bridge");
+			safeLaunch(i, "Bildirim ayarları açılamadı");
+		}
+
+		@JavascriptInterface
+		public void launchAppPkg(String pkg) {
+			if (pkg == null || pkg.isEmpty()) return;
+			kralHandler.post(() -> {
+				Context ctx = getContext();
+				if (ctx == null) return;
+				try {
+					Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+					if (i != null) {
+						i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+						ctx.startActivity(i);
+					} else {
+						android.widget.Toast.makeText(ctx, "Uygulama bulunamadı", android.widget.Toast.LENGTH_SHORT).show();
+					}
+				} catch (Throwable ignored) {
+					try { android.widget.Toast.makeText(ctx, "Uygulama açılamadı", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored2) {}
+				}
+			});
+		}
+
+		@JavascriptInterface
+		public void openApp(String pkg) {
+			launchAppPkg(pkg);
+		}
 	}
 
 	/** Exposed as window.KralHost on the background YouTube/YT Music WebView. */
@@ -568,10 +751,13 @@ public class WebBrowserFragment extends MainActivityFragment
 				String u = kralExtWebView.getUrl() != null ? kralExtWebView.getUrl() : "";
 				if (kralCurExtUrl.startsWith("http") || u.startsWith("http")) {
 					kralExtVisible = true;
+					notifyKokpitExtState(true, false);
 					kralExtWebView.setVisibility(View.VISIBLE);
 					kralExtWebView.bringToFront();
 					updateKralHomeVisibility();
+					kralExtWebView.onResume();
 					kralExtWebView.resumeTimers();
+					if (kralLastVolPct >= 0) applyExtVolumePct(kralLastVolPct);
 				}
 			});
 			return;
@@ -588,7 +774,8 @@ public class WebBrowserFragment extends MainActivityFragment
 			String js = "(function(){try{" +
 					"window.__kralExtKeepUntil=0;" +
 					"var ms=window.__kralMsHandlers||{};" +
-					"var v=document.querySelector('video,audio');" +
+					"var els=Array.prototype.slice.call(document.querySelectorAll('video,audio'));" +
+					"var v=els.find(function(e){return !e.paused&&!e.ended&&(e.currentSrc||e.readyState>=2);})||els.find(function(e){return !!(e.currentSrc||e.src)&&e.readyState>=1;})||els[0]||null;" +
 					"if(v&&!v.paused){if(typeof ms.pause==='function'){try{ms.pause();return;}catch(e){}}v.pause();return;}" +
 					"var btn=document.querySelector('#play-pause-button[aria-label*=\"Duraklat\" i],#play-pause-button[aria-label*=\"Pause\" i],button[aria-label*=\"Duraklat\" i],button[aria-label*=\"Pause\" i]');" +
 					"if(btn)btn.click();" +
@@ -602,7 +789,8 @@ public class WebBrowserFragment extends MainActivityFragment
 			String js = "(function(){try{" +
 					"window.__kralExtKeepUntil=Date.now()+3500;" +
 					"var ms=window.__kralMsHandlers||{};" +
-					"var v=document.querySelector('video,audio');" +
+					"var els=Array.prototype.slice.call(document.querySelectorAll('video,audio'));" +
+					"var v=els.find(function(e){return !!(e.currentSrc||e.src)&&e.readyState>=1;})||els[0]||null;" +
 					"if(v&&v.paused){if(typeof ms.play==='function'){try{ms.play();return;}catch(e){}}v.play().catch(function(){});return;}" +
 					"var btn=document.querySelector('#play-pause-button[aria-label*=\"Oynat\" i],#play-pause-button[aria-label*=\"Play\" i],button[aria-label*=\"Oynat\" i],button[aria-label*=\"Play\" i]');" +
 					"if(btn)btn.click();" +
@@ -615,7 +803,8 @@ public class WebBrowserFragment extends MainActivityFragment
 		if ("toggle".equals(cmd)) {
 			String js = "(function(){try{" +
 					"window.__kralExtKeepUntil=Date.now()+3500;" +
-					"var v=document.querySelector('video,audio');" +
+					"var els=Array.prototype.slice.call(document.querySelectorAll('video,audio'));" +
+					"var v=els.find(function(e){return !e.paused&&!e.ended&&(e.currentSrc||e.readyState>=2);})||els.find(function(e){return !!(e.currentSrc||e.src)&&e.readyState>=1;})||els[0]||null;" +
 					"var ms=window.__kralMsHandlers||{};" +
 					"if(v&&(v.currentSrc||v.readyState>=1)){" +
 					"if(v.paused){if(typeof ms.play==='function'){try{ms.play();return;}catch(e){}}v.play().catch(function(){});}" +
