@@ -762,6 +762,14 @@ public class WebBrowserFragment extends MainActivityFragment
 			});
 			return;
 		}
+		if ("exit_fs".equals(cmd)) {
+			kralHandler.post(() -> {
+				if (kralFullscreen || (kralExtChromeClient != null && kralExtChromeClient.isFullScreen())) {
+					exitKralFullscreen();
+				}
+			});
+			return;
+		}
 		if ("hide".equals(cmd)) {
 			hideExtToBg();
 			return;
